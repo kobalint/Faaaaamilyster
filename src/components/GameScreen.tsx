@@ -1,0 +1,787 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  Edit3,
+  Home,
+  RotateCcw,
+  SkipForward,
+  Smartphone,
+  Sparkles,
+  Trophy,
+  Zap,
+} from 'lucide-react';
+import type { GameState, SpotifyDevice } from '../types/game';
+import {
+  advanceTurn,
+  buyFreeCardWithTokens,
+  confirmPlacement,
+  drawNextTrack,
+  MAX_TOKENS,
+  overrideCurrentTrackYearOnReveal,
+  revealAndScore,
+  skipTrackWithToken,
+  toggleBonusTokenOnReveal,
+  toggleStealAttempt,
+} from '../game/engine';
+import {
+  getPlaybackPositionMs,
+  pausePlayback,
+  playTrack,
+  resumePlayback,
+  seekPlayback,
+} from '../services/spotifyPlayer';
+import { getAppPrefs, setYearOverride, updateAppPrefs } from '../services/storage';
+import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
+import {
+  playCardFlip,
+  playStealAlert,
+  playSuccessChime,
+  playVictoryFanfare,
+  playWrongBuzz,
+  startDemoSynthGroove,
+  stopDemoSynthGroove,
+} from '../utils/soundEffects';
+import { Confetti } from './Confetti';
+import { DevicePicker } from './DevicePicker';
+import { RevealCard } from './RevealCard';
+import { ScoreboardModal } from './ScoreboardModal';
+import { Timeline } from './Timeline';
+import { VinylPlayer } from './VinylPlayer';
+
+interface GameScreenProps {
+  gameState: GameState;
+  onChangeState: (next: GameState) => void;
+  onExitToHome: () => void;
+  onPlayAgainSameSetup: () => void;
+}
+
+export function GameScreen({
+  gameState,
+  onChangeState,
+  onExitToHome,
+  onPlayAgainSameSetup,
+}: GameScreenProps) {
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isAudioLoading, setIsAudioLoading] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [showScoreboard, setShowScoreboard] = useState(false);
+  const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
+    () => getAppPrefs().preferredDeviceId
+  );
+  const [selectedChallengerId, setSelectedChallengerId] = useState<string | null>(
+    null
+  );
+  const [guessArtist, setGuessArtist] = useState('');
+  const [guessTitle, setGuessTitle] = useState('');
+  const [editingYear, setEditingYear] = useState(false);
+  const [yearInput, setYearInput] = useState('');
+
+  const activePlayer = gameState.players[gameState.currentPlayerIndex];
+  const isDemo = gameState.settings.isDemoMode;
+
+  useEffect(() => {
+    return () => {
+      stopDemoSynthGroove();
+      if (!isDemo) {
+        pausePlayback(preferredDeviceId).catch(() => undefined);
+      }
+    };
+  }, [isDemo, preferredDeviceId]);
+
+  const startCurrentTrackPlayback = useCallback(
+    async (trackUri: string, startOffsetMs: number) => {
+      setAudioError(null);
+      if (isDemo) {
+        startDemoSynthGroove(trackUri.length + gameState.roundNumber);
+        setIsPlaying(true);
+        return;
+      }
+
+      setIsAudioLoading(true);
+      try {
+        await playTrack(trackUri, preferredDeviceId, startOffsetMs);
+        setIsPlaying(true);
+      } catch (err) {
+        setIsPlaying(false);
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Nem sikerült elindítani a Spotify lejátszást.';
+        setAudioError(
+          msg.toLowerCase().includes('device') || msg.includes('404')
+            ? 'Nem található aktív Spotify lejátszó eszköz! Nyisd meg a Spotify appot, vagy válassz eszközt alább.'
+            : msg
+        );
+      } finally {
+        setIsAudioLoading(false);
+      }
+    },
+    [isDemo, preferredDeviceId, gameState.roundNumber]
+  );
+
+  const stopAudio = useCallback(async () => {
+    setIsPlaying(false);
+    if (isDemo) {
+      stopDemoSynthGroove();
+      return;
+    }
+    try {
+      await pausePlayback(preferredDeviceId);
+    } catch {
+      // Ignore pause errors if device stopped
+    }
+  }, [isDemo, preferredDeviceId]);
+
+  const handleDrawAndPlay = async () => {
+    impactMedium();
+    const next = drawNextTrack(gameState);
+    onChangeState(next);
+    if (next.currentTrack) {
+      const startPos = next.settings.startAtMiddle ? 30000 : 0;
+      await startCurrentTrackPlayback(next.currentTrack.uri, startPos);
+    }
+  };
+
+  const handleTogglePlay = async () => {
+    if (!gameState.currentTrack) return;
+    impactLight();
+
+    if (isDemo) {
+      if (isPlaying) {
+        stopDemoSynthGroove();
+        setIsPlaying(false);
+      } else {
+        startDemoSynthGroove(gameState.roundNumber);
+        setIsPlaying(true);
+      }
+      return;
+    }
+
+    setIsAudioLoading(true);
+    setAudioError(null);
+    try {
+      if (isPlaying) {
+        await pausePlayback(preferredDeviceId);
+        setIsPlaying(false);
+      } else {
+        await resumePlayback(preferredDeviceId);
+        setIsPlaying(true);
+      }
+    } catch {
+      // Fallback: replay current track from start
+      await startCurrentTrackPlayback(
+        gameState.currentTrack.uri,
+        gameState.settings.startAtMiddle ? 30000 : 0
+      );
+    } finally {
+      setIsAudioLoading(false);
+    }
+  };
+
+  const handleRestartTrack = async () => {
+    if (!gameState.currentTrack) return;
+    impactLight();
+    await startCurrentTrackPlayback(gameState.currentTrack.uri, 0);
+  };
+
+  const handleSeekDelta = async (deltaMs: number) => {
+    if (isDemo || !gameState.currentTrack) return;
+    try {
+      const currentPos = (await getPlaybackPositionMs()) ?? 30000;
+      await seekPlayback(Math.max(0, currentPos + deltaMs), preferredDeviceId);
+    } catch (err) {
+      setAudioError(
+        err instanceof Error ? err.message : 'Nem sikerült tekerni a dalt.'
+      );
+    }
+  };
+
+  const handleSkipTrack = async () => {
+    impactMedium();
+    setGuessArtist('');
+    setGuessTitle('');
+    const next = skipTrackWithToken(gameState);
+    onChangeState(next);
+    if (next.currentTrack) {
+      const startPos = next.settings.startAtMiddle ? 30000 : 0;
+      await startCurrentTrackPlayback(next.currentTrack.uri, startPos);
+    }
+  };
+
+  const handleBuyFreeCard = () => {
+    impactMedium();
+    playSuccessChime();
+    const next = buyFreeCardWithTokens(gameState);
+    onChangeState(next);
+    if (next.turnPhase === 'gameover') {
+      playVictoryFanfare();
+    }
+  };
+
+  const handleConfirmSlot = async () => {
+    if (gameState.selectedSlotIndex === null) return;
+    impactMedium();
+    const next = confirmPlacement(gameState, gameState.selectedSlotIndex, {
+      artist: guessArtist.trim(),
+      title: guessTitle.trim(),
+    });
+    onChangeState(next);
+
+    if (next.turnPhase === 'steal') {
+      playStealAlert();
+      const firstEligible = next.players.find(
+        (p, idx) => idx !== next.currentPlayerIndex && p.tokens >= 1
+      );
+      setSelectedChallengerId(firstEligible?.id || null);
+    } else if (next.turnPhase === 'reveal') {
+      await stopAudio();
+      playCardFlip();
+      if (next.revealOutcome?.activePlayerCorrect) {
+        notifySuccess();
+        playSuccessChime();
+      } else {
+        notifyError();
+        playWrongBuzz();
+      }
+    }
+  };
+
+  const handleRevealFromSteal = async () => {
+    impactMedium();
+    await stopAudio();
+    const next = revealAndScore(gameState);
+    onChangeState(next);
+    playCardFlip();
+
+    if (next.revealOutcome?.activePlayerCorrect || next.revealOutcome?.stealerPlayerId) {
+      notifySuccess();
+      playSuccessChime();
+    } else {
+      notifyError();
+      playWrongBuzz();
+    }
+  };
+
+  const handleNextTurn = () => {
+    impactLight();
+    setEditingYear(false);
+    setSelectedChallengerId(null);
+    setGuessArtist('');
+    setGuessTitle('');
+    const next = advanceTurn(gameState);
+    onChangeState(next);
+    if (next.turnPhase === 'gameover') {
+      playVictoryFanfare();
+    }
+  };
+
+  const handleSaveYearOverride = () => {
+    if (!gameState.currentTrack) return;
+    const parsed = Number.parseInt(yearInput, 10);
+    if (Number.isNaN(parsed) || parsed < 1900 || parsed > 2030) return;
+
+    setYearOverride(gameState.currentTrack.id, parsed);
+    const next = overrideCurrentTrackYearOnReveal(gameState, parsed);
+    onChangeState(next);
+    setEditingYear(false);
+  };
+
+  const handleSelectDevice = (device: SpotifyDevice) => {
+    setPreferredDeviceId(device.id);
+    updateAppPrefs({ preferredDeviceId: device.id });
+    if (gameState.turnPhase === 'listening' && gameState.currentTrack) {
+      startCurrentTrackPlayback(
+        gameState.currentTrack.uri,
+        gameState.settings.startAtMiddle ? 30000 : 0
+      );
+    }
+  };
+
+  if (gameState.turnPhase === 'gameover') {
+    const winner =
+      gameState.players.find((p) => p.id === gameState.winnerId) ||
+      gameState.players[0];
+    const sorted = [...gameState.players].sort(
+      (a, b) => b.timeline.length - a.timeline.length
+    );
+
+    return (
+      <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col justify-between px-5 py-6">
+        <Confetti />
+
+        <div className="mt-6 flex flex-col items-center text-center">
+          <div className="flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#FFB800] to-[#FF2E93] shadow-2xl glow-gold">
+            <Trophy className="h-10 w-10 text-white" />
+          </div>
+          <p className="mt-4 text-xs font-extrabold uppercase tracking-widest text-[#FFB800]">
+            Győztes!
+          </p>
+          <h2 className="mt-1 text-3xl font-black text-white">
+            {winner.emoji} {winner.name}
+          </h2>
+          <p className="mt-1 text-sm text-white/70">
+            {winner.timeline.length} kártyával megnyerte a Faaaaamilyster partit!
+          </p>
+        </div>
+
+        <div className="my-6 space-y-2.5 overflow-y-auto">
+          {sorted.map((p, idx) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3"
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-black text-white/45">
+                  #{idx + 1}
+                </span>
+                <span className="text-2xl">{p.emoji}</span>
+                <span className="text-sm font-extrabold text-white">{p.name}</span>
+              </div>
+              <span className="text-sm font-black text-[#FFB800]">
+                {p.timeline.length} kártya
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={onPlayAgainSameSetup}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-sm font-black text-white shadow-xl active:scale-[0.98]"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Új játék ugyanezzel a csapattal
+          </button>
+          <button
+            type="button"
+            onClick={onExitToHome}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-3.5 text-sm font-bold text-white/80 active:scale-[0.98]"
+          >
+            <Home className="h-4 w-4" />
+            Vissza a főmenübe
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+      {/* Top HUD */}
+      <header className="flex items-center justify-between gap-2 pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            stopAudio();
+            onExitToHome();
+          }}
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
+          aria-label="Főmenü"
+        >
+          <Home className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-center gap-2 rounded-full border border-white/15 bg-[#1A1230] px-3 py-1.5">
+          <span className="text-base">{activePlayer.emoji}</span>
+          <span className="max-w-[110px] truncate text-xs font-extrabold text-white">
+            {activePlayer.name}
+          </span>
+          <span className="text-[11px] font-bold text-[#FFB800]">
+            {activePlayer.timeline.length}/{gameState.settings.targetCards}
+          </span>
+          {gameState.settings.enableTokens && (
+            <span className="text-[11px] font-bold text-cyan-300">
+              🪙{activePlayer.tokens}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {!isDemo && (
+            <button
+              type="button"
+              onClick={() => setShowDevicePicker(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-[#1DB954]"
+              aria-label="Spotify eszköz"
+            >
+              <Smartphone className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowScoreboard(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-[#FFB800]"
+            aria-label="Tabella"
+          >
+            <Trophy className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main phase body */}
+      <main className="flex flex-1 flex-col justify-between gap-4 pb-2">
+        {gameState.turnPhase === 'ready' && (
+          <div className="flex flex-1 flex-col justify-between py-2">
+            <div
+              className="rounded-3xl border p-6 text-center shadow-2xl"
+              style={{
+                borderColor: `${activePlayer.color}66`,
+                background: `linear-gradient(155deg, ${activePlayer.color}22, #1A1230 70%)`,
+              }}
+            >
+              <p className="text-xs font-extrabold uppercase tracking-widest text-white/60">
+                {gameState.roundNumber}. kör
+              </p>
+              <div className="my-4 text-6xl">{activePlayer.emoji}</div>
+              <h2 className="text-2xl font-black text-white">
+                {activePlayer.name} következik!
+              </h2>
+              <p className="mt-1 text-xs text-white/65">
+                Add át neki a telefont, majd indítsátok a következő dalt.
+              </p>
+
+              <div className="mt-5 flex justify-center gap-3 text-xs font-bold">
+                <span className="rounded-full bg-white/10 px-3 py-1.5 text-white">
+                  🃏 {activePlayer.timeline.length} / {gameState.settings.targetCards} kártya
+                </span>
+                {gameState.settings.enableTokens && (
+                  <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
+                    🪙 {activePlayer.tokens} zseton
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-white/50">
+                Jelenlegi idővonalad
+              </p>
+              <Timeline
+                timeline={activePlayer.timeline}
+                mode="preview"
+                selectedSlotIndex={null}
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              {gameState.settings.enableTokens && activePlayer.tokens >= 3 && (
+                <button
+                  type="button"
+                  onClick={handleBuyFreeCard}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#FFB800]/60 bg-[#FFB800]/15 py-3 text-sm font-extrabold text-[#FFB800] active:scale-[0.98]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  3 zseton → Ingyen kártya az idővonalra!
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleDrawAndPlay}
+                className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+              >
+                Dal indítása 🎵
+              </button>
+            </div>
+          </div>
+        )}
+
+        {gameState.turnPhase === 'listening' && (
+          <div className="flex flex-1 flex-col justify-between gap-4">
+            <VinylPlayer
+              isPlaying={isPlaying}
+              isLoading={isAudioLoading}
+              isDemoMode={isDemo}
+              errorMessage={audioError}
+              onTogglePlay={handleTogglePlay}
+              onRestart={handleRestartTrack}
+              onSeekDelta={handleSeekDelta}
+              onOpenDevicePicker={
+                !isDemo ? () => setShowDevicePicker(true) : undefined
+              }
+            />
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-white/70">
+                  Hová illik az idővonaladon?
+                </p>
+                {gameState.settings.enableTokens && activePlayer.tokens >= 1 && (
+                  <button
+                    type="button"
+                    onClick={handleSkipTrack}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-cyan-300 active:scale-95"
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    Dal csere (1 🪙)
+                  </button>
+                )}
+              </div>
+
+              <Timeline
+                timeline={activePlayer.timeline}
+                mode="place"
+                selectedSlotIndex={gameState.selectedSlotIndex}
+                onSelectSlot={(slotIdx) => {
+                  impactLight();
+                  onChangeState({ ...gameState, selectedSlotIndex: slotIdx });
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl border border-white/10 bg-[#1A1230]/80 p-2.5">
+              <p className="text-[11px] font-bold text-white/65">
+                Bónusz tipp (opcionális, +1 🪙 ha mindkettő jó):
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={guessArtist}
+                  maxLength={50}
+                  onChange={(e) => setGuessArtist(e.target.value)}
+                  placeholder="Előadó..."
+                  className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={guessTitle}
+                  maxLength={60}
+                  onChange={(e) => setGuessTitle(e.target.value)}
+                  placeholder="Dal címe..."
+                  className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={gameState.selectedSlotIndex === null}
+              onClick={handleConfirmSlot}
+              className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl transition active:scale-[0.98] disabled:opacity-35"
+            >
+              <Check className="h-5 w-5" />
+              Ide rakom! (Véglegesítés)
+            </button>
+          </div>
+        )}
+
+        {gameState.turnPhase === 'steal' && (
+          <div className="flex flex-1 flex-col justify-between gap-4">
+            <div className="rounded-3xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 text-center">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold text-[#00E5FF]">
+                <Zap className="h-3.5 w-3.5" />
+                LOPÁSI LEHETŐSÉG!
+              </div>
+              <p className="mt-2 text-sm font-bold text-white">
+                Szerinted {activePlayer.name} elrontotta? Válassz ki egy játékost és bökj egy másik helyre (1 🪙)!
+              </p>
+
+              {/* Challenger selector */}
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {gameState.players
+                  .filter(
+                    (p, idx) =>
+                      idx !== gameState.currentPlayerIndex && p.tokens >= 1
+                  )
+                  .map((p) => {
+                    const isSelected = selectedChallengerId === p.id;
+                    const hasPlaced = gameState.stealAttempts.some(
+                      (a) => a.playerId === p.id
+                    );
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          impactLight();
+                          setSelectedChallengerId(p.id);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-extrabold transition ${
+                          isSelected
+                            ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0E0A1A]'
+                            : hasPlaced
+                              ? 'border-[#00E5FF]/60 bg-[#00E5FF]/20 text-cyan-200'
+                              : 'border-white/15 bg-white/5 text-white/80'
+                        }`}
+                      >
+                        <span>{p.emoji}</span>
+                        <span>{p.name}</span>
+                        <span className="opacity-75">🪙{p.tokens}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <Timeline
+              timeline={activePlayer.timeline}
+              mode="steal"
+              selectedSlotIndex={gameState.selectedSlotIndex}
+              activePlayerName={activePlayer.name}
+              stealAttempts={gameState.stealAttempts}
+              players={gameState.players}
+              activeChallengerId={selectedChallengerId}
+              onSelectSlot={(slotIdx) => {
+                if (!selectedChallengerId) return;
+                impactLight();
+                onChangeState(
+                  toggleStealAttempt(gameState, selectedChallengerId, slotIdx)
+                );
+              }}
+            />
+
+            <button
+              type="button"
+              onClick={handleRevealFromSteal}
+              className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+            >
+              Felfedés! 🃏
+              {gameState.stealAttempts.length > 0 &&
+                ` (${gameState.stealAttempts.length} lopás)`}
+            </button>
+          </div>
+        )}
+
+        {gameState.turnPhase === 'reveal' &&
+          gameState.currentTrack &&
+          gameState.revealOutcome && (
+            <div className="flex flex-1 flex-col justify-between gap-4">
+              {/* Verdict Banner */}
+              <div
+                className={`rounded-2xl border p-3.5 text-center text-sm font-extrabold ${
+                  gameState.revealOutcome.activePlayerCorrect
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
+                    : gameState.revealOutcome.stealerPlayerId
+                      ? 'border-[#00E5FF]/50 bg-[#00E5FF]/20 text-cyan-100'
+                      : 'border-rose-400/40 bg-rose-500/15 text-rose-100'
+                }`}
+              >
+                {gameState.revealOutcome.activePlayerCorrect &&
+                  `🎉 Helyes! A kártya ${activePlayer.name} idővonalára került!`}
+                {!gameState.revealOutcome.activePlayerCorrect &&
+                  gameState.revealOutcome.stealerPlayerId &&
+                  `⚡ LOPÁS! ${
+                    gameState.players.find(
+                      (p) => p.id === gameState.revealOutcome?.stealerPlayerId
+                    )?.name
+                  } elvitte a kártyát!`}
+                {!gameState.revealOutcome.activePlayerCorrect &&
+                  !gameState.revealOutcome.stealerPlayerId &&
+                  '😅 Sajnos nem talált — a kártya kikerült a játékból.'}
+              </div>
+
+              <RevealCard track={gameState.currentTrack} />
+
+              {gameState.currentGuess && (
+                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs">
+                  <p className="font-extrabold text-[#FFB800]">
+                    ✍️ {activePlayer.name} tippje:
+                  </p>
+                  <p className="mt-0.5 font-bold text-white">
+                    {gameState.currentGuess.artist || '—'} —{' '}
+                    {gameState.currentGuess.title || '—'}
+                  </p>
+                </div>
+              )}
+
+              {/* Bonus token & Year fix */}
+              <div className="space-y-2.5">
+                {gameState.settings.enableTokens &&
+                  (activePlayer.tokens < MAX_TOKENS ||
+                    gameState.revealOutcome.bonusTokenAwarded) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        impactLight();
+                        onChangeState(toggleBonusTokenOnReveal(gameState));
+                      }}
+                      className={`flex w-full items-center justify-center gap-2 rounded-2xl border py-3 text-xs font-extrabold transition ${
+                        gameState.revealOutcome.bonusTokenAwarded
+                          ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                          : 'border-white/15 bg-white/5 text-white/85'
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      {gameState.revealOutcome.bonusTokenAwarded
+                        ? 'Bónusz zseton megadva (+1 🪙) — visszavonás'
+                        : 'Előadó + cím is megvolt! (+1 🪙)'}
+                    </button>
+                  )}
+
+                {!editingYear ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYearInput(String(gameState.currentTrack?.year || ''));
+                      setEditingYear(true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 py-1.5 text-xs font-semibold text-white/50 hover:text-white/80"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    Évszám nem stimmel? Javítás (újraszámolja a kört)
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-[#1A1230] p-2.5">
+                    <input
+                      type="number"
+                      min={1900}
+                      max={2030}
+                      value={yearInput}
+                      onChange={(e) => setYearInput(e.target.value)}
+                      className="w-24 rounded-xl border border-white/20 bg-[#0E0A1A] px-3 py-2 text-center text-sm font-black text-[#FFB800]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveYearOverride}
+                      className="flex-1 rounded-xl bg-cyan-400 py-2 text-xs font-black text-[#0E0A1A]"
+                    >
+                      Mentés & újraszámolás
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingYear(false)}
+                      className="rounded-xl bg-white/10 px-3 py-2 text-xs text-white/70"
+                    >
+                      Mégse
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleNextTurn}
+                className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+              >
+                {gameState.players.some(
+                  (p) => p.timeline.length >= gameState.settings.targetCards
+                )
+                  ? 'Eredményhirdetés 🏆'
+                  : 'Következő kör'}
+                <ArrowRight className="h-5 w-5" />
+              </button>
+            </div>
+          )}
+      </main>
+
+      <ScoreboardModal
+        isOpen={showScoreboard}
+        players={gameState.players}
+        currentPlayerId={activePlayer.id}
+        targetCards={gameState.settings.targetCards}
+        enableTokens={gameState.settings.enableTokens}
+        onClose={() => setShowScoreboard(false)}
+      />
+
+      <DevicePicker
+        isOpen={showDevicePicker}
+        selectedDeviceId={preferredDeviceId}
+        onSelectDevice={handleSelectDevice}
+        onClose={() => setShowDevicePicker(false)}
+      />
+    </div>
+  );
+}

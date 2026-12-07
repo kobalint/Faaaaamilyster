@@ -1,0 +1,971 @@
+import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CalendarCog,
+  Check,
+  Clock,
+  Copy,
+  Link2,
+  Loader2,
+  Music2,
+  RefreshCw,
+  Share2,
+  Trash2,
+  Users,
+  Wifi,
+} from 'lucide-react';
+import type {
+  GameSettings,
+  PlaylistSummary,
+  SpotifyUser,
+  Track,
+} from '../types/game';
+import { MAX_PLAYERS } from '../game/engine';
+import type { GuestConnectionStatus } from '../multiplayer/guestController';
+import {
+  buildRoomInviteUrl,
+  type LobbyState,
+} from '../multiplayer/protocol';
+import {
+  extractPlaylistId,
+  fetchPlaylistSummaryById,
+  fetchTracksForPlaylists,
+  formatPlaylistFailureWarning,
+  mergeUserAndSavedPlaylists,
+} from '../services/spotifyApi';
+import {
+  getSavedSharedPlaylistIds,
+  getYearOverrides,
+  removeYearOverride,
+  saveSharedPlaylistId,
+  setYearOverride,
+} from '../services/storage';
+import { YearEditorModal } from './YearEditorModal';
+
+const EMOJI_CHOICES = ['🦊', '🐻', '🚀', '🐸', '🦄', '🦁', '🌸', '🐬', '🎸', '🎧', '👑', '🔥'];
+const COLOR_CHOICES = ['#FF2E93', '#00E5FF', '#FFB800', '#22C55E', '#A855F7', '#FF7A00'];
+
+interface HostLobbyProps {
+  role: 'host';
+  roomCode: string;
+  myClientId: string;
+  lobby: LobbyState | null;
+  spotifyUser: SpotifyUser | null;
+  onMinimizeToHome: () => void;
+  onCloseRoom: () => void;
+  onOpenSpotifyModal: () => void;
+  onUpdateHostProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
+  onSetHostPlaying: (isPlaying: boolean) => void;
+  onUpdateConfig: (settings: GameSettings, tracks: Track[]) => void;
+  onRemoveMember: (clientId: string) => void;
+  onStartGame: () => void;
+}
+
+interface GuestLobbyProps {
+  role: 'guest';
+  initialRoomCode?: string;
+  myClientId: string;
+  initialProfile: { name: string; emoji: string; color: string };
+  lobby: LobbyState | null;
+  connectionStatus: GuestConnectionStatus | 'idle';
+  pendingApprovalMessage?: string | null;
+  errorMessage: string | null;
+  onMinimizeToHome: () => void;
+  onLeaveRoom: () => void;
+  onJoinRoom: (roomCode: string, profile: { name: string; emoji: string; color: string }) => void;
+  onUpdateGuestProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
+  onReconnect: () => void;
+}
+
+export type MultiplayerLobbyScreenProps = HostLobbyProps | GuestLobbyProps;
+
+export function MultiplayerLobbyScreen(props: MultiplayerLobbyScreenProps) {
+  if (props.role === 'host') {
+    return <HostLobbyView {...props} />;
+  }
+  return <GuestLobbyView {...props} />;
+}
+
+function HostLobbyView({
+  roomCode,
+  myClientId,
+  lobby,
+  spotifyUser,
+  onMinimizeToHome,
+  onCloseRoom,
+  onOpenSpotifyModal,
+  onUpdateHostProfile,
+  onSetHostPlaying,
+  onUpdateConfig,
+  onRemoveMember,
+  onStartGame,
+}: HostLobbyProps) {
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [selectedPlaylistIds, setSelectedPlaylistIds] = useState<string[]>([]);
+  const [loadingPlaylists, setLoadingPlaylists] = useState(false);
+  const [playlistInput, setPlaylistInput] = useState('');
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [trackWarning, setTrackWarning] = useState<string | null>(null);
+  const [loadedTracks, setLoadedTracks] = useState<Track[]>([]);
+  const [duplicatesRemoved, setDuplicatesRemoved] = useState(0);
+  const [loadingTracks, setLoadingTracks] = useState(false);
+
+  const [yearOverrides, setYearOverridesState] = useState<Record<string, number>>(
+    () => getYearOverrides()
+  );
+  const [showYearEditor, setShowYearEditor] = useState(false);
+
+  const [targetCards, setTargetCards] = useState(10);
+  const [enableTokens, setEnableTokens] = useState(true);
+  const [startAtMiddle, setStartAtMiddle] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+
+  const hostMember = lobby?.members.find((m) => m.clientId === myClientId);
+  const [hostName, setHostName] = useState(hostMember?.name || 'Házigazda');
+  const inviteUrl = buildRoomInviteUrl(roomCode);
+
+  useEffect(() => {
+    QRCode.toDataURL(inviteUrl, {
+      width: 240,
+      margin: 1,
+      color: { dark: '#0E0A1A', light: '#FFFFFF' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => undefined);
+  }, [inviteUrl]);
+
+  const loadPlaylists = useCallback(async () => {
+    if (!spotifyUser) return;
+    setLoadingPlaylists(true);
+    setPlaylistError(null);
+    try {
+      const list = await mergeUserAndSavedPlaylists(
+        spotifyUser.id,
+        getSavedSharedPlaylistIds()
+      );
+      setPlaylists(list);
+    } catch (err) {
+      setPlaylistError(
+        err instanceof Error
+          ? err.message
+          : 'Nem sikerült betölteni a Spotify listákat.'
+      );
+    } finally {
+      setLoadingPlaylists(false);
+    }
+  }, [spotifyUser]);
+
+  useEffect(() => {
+    if (spotifyUser) {
+      loadPlaylists();
+    }
+  }, [spotifyUser, loadPlaylists]);
+
+  useEffect(() => {
+    if (!spotifyUser || selectedPlaylistIds.length === 0) {
+      setLoadedTracks([]);
+      setDuplicatesRemoved(0);
+      setTrackWarning(null);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingTracks(true);
+    setTrackWarning(null);
+    setPlaylistError(null);
+
+    fetchTracksForPlaylists(selectedPlaylistIds, yearOverrides)
+      .then((res) => {
+        if (cancelled) return;
+        setLoadedTracks(res.tracks);
+        setDuplicatesRemoved(res.duplicatesRemoved);
+        setTrackWarning(formatPlaylistFailureWarning(res));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPlaylistError(
+          err instanceof Error ? err.message : 'Hiba a dalok betöltésekor.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTracks(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [spotifyUser, selectedPlaylistIds, yearOverrides]);
+
+  // Sync lobby config whenever settings or loaded tracks change
+  useEffect(() => {
+    const settings: GameSettings = {
+      targetCards,
+      enableTokens,
+      startingTokens: 2,
+      startAtMiddle,
+      playlistIds: selectedPlaylistIds,
+      playlistNames: playlists
+        .filter((p) => selectedPlaylistIds.includes(p.id))
+        .map((p) => p.name),
+      isDemoMode: false,
+    };
+    onUpdateConfig(settings, loadedTracks);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetCards, enableTokens, startAtMiddle, selectedPlaylistIds, loadedTracks]);
+
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(roomCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleCopyInviteUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleAddPlaylistByUrl = async () => {
+    setPlaylistError(null);
+    const id = extractPlaylistId(playlistInput);
+    if (!id) {
+      setPlaylistError('Érvénytelen Spotify lista link vagy azonosító.');
+      return;
+    }
+    if (!spotifyUser) {
+      onOpenSpotifyModal();
+      return;
+    }
+    try {
+      const existing = playlists.find((p) => p.id === id);
+      if (!existing) {
+        const summary = await fetchPlaylistSummaryById(id, spotifyUser.id);
+        setPlaylists((prev) => [summary, ...prev]);
+      }
+      saveSharedPlaylistId(id);
+      setSelectedPlaylistIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      setPlaylistInput('');
+    } catch (err) {
+      setPlaylistError(
+        err instanceof Error ? err.message : 'Nem sikerült betölteni a listát.'
+      );
+    }
+  };
+
+  const playingCount =
+    lobby?.members.filter((m) => m.isPlaying).length ?? 1;
+
+  const handleLaunch = () => {
+    setStartError(null);
+    if (!spotifyUser) {
+      setStartError('Lépj be a Spotify fiókoddal a játék indításához!');
+      return;
+    }
+    if (playingCount < 2) {
+      setStartError('Legalább 2 játékos kell a többtelefonos játékhoz!');
+      return;
+    }
+    if (playingCount > MAX_PLAYERS) {
+      setStartError(`Legfeljebb ${MAX_PLAYERS} játékos játszhat egyszerre!`);
+      return;
+    }
+    const minRequired = playingCount + 5;
+    if (loadedTracks.length < minRequired) {
+      setStartError(
+        `Legalább ${minRequired} dal szükséges ${playingCount} játékoshoz (most ${loadedTracks.length} van betöltve).`
+      );
+      return;
+    }
+    onStartGame();
+  };
+
+  return (
+    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-4">
+      <div className="flex items-center justify-between pb-3">
+        <button
+          type="button"
+          onClick={onMinimizeToHome}
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Főmenü
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/15 px-3 py-1 text-xs font-extrabold text-[#00E5FF]">
+            <Wifi className="h-3.5 w-3.5" />
+            Házigazda
+          </span>
+          <button
+            type="button"
+            onClick={onCloseRoom}
+            className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-200"
+          >
+            Bezárás
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-4 overflow-y-auto pb-28">
+        {/* Room Code & QR Card */}
+        <section className="rounded-3xl border border-[#00E5FF]/40 bg-gradient-to-br from-[#1C1438] to-[#0F1B33] p-4 shadow-xl">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex-1">
+              <p className="text-[11px] font-extrabold uppercase tracking-widest text-[#00E5FF]">
+                Szobakód a többieknek
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className="mt-1 inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0E0A1A]/80 px-4 py-2 text-left active:scale-95"
+              >
+                <span className="font-mono text-3xl font-black tracking-[0.22em] text-white">
+                  {roomCode}
+                </span>
+                {copied ? (
+                  <Check className="h-5 w-5 text-[#1DB954]" />
+                ) : (
+                  <Copy className="h-4 w-4 text-white/50" />
+                )}
+              </button>
+              <p className="mt-2 text-[11px] text-white/65">
+                A többiek olvassák be a QR-t (iPhone Safari / Android), vagy lépjenek be a kóddal!
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyInviteUrl}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/15 px-3 py-1.5 text-[11px] font-bold text-cyan-200 active:scale-95"
+              >
+                {copiedUrl ? (
+                  <Check className="h-3.5 w-3.5 text-[#1DB954]" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" />
+                )}
+                {copiedUrl ? 'Meghívó link másolva!' : 'Meghívó link másolása'}
+              </button>
+            </div>
+            {qrDataUrl && (
+              <div className="shrink-0 overflow-hidden rounded-2xl border-2 border-white bg-white p-1.5 shadow-lg">
+                <img
+                  src={qrDataUrl}
+                  alt={`QR kód: ${roomCode}`}
+                  className="h-24 w-24"
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Joined Members */}
+        <section className="rounded-3xl border border-white/10 bg-[#1A1230] p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-white/85">
+              <Users className="h-4 w-4 text-[#FF2E93]" />
+              Játékosok ({playingCount}/{MAX_PLAYERS} játszik)
+            </h3>
+          </div>
+
+          <div className="mt-3 space-y-2">
+            {lobby?.members.map((member) => (
+              <div
+                key={member.clientId}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#0E0A1A]/75 px-3 py-2.5"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  {member.isHost ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = EMOJI_CHOICES.indexOf(member.emoji);
+                        onUpdateHostProfile({
+                          emoji: EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length],
+                        });
+                      }}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg"
+                      style={{ backgroundColor: `${member.color}25` }}
+                    >
+                      {member.emoji}
+                    </button>
+                  ) : (
+                    <div
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg"
+                      style={{ backgroundColor: `${member.color}25` }}
+                    >
+                      {member.emoji}
+                    </div>
+                  )}
+
+                  {member.isHost ? (
+                    <input
+                      type="text"
+                      value={hostName}
+                      maxLength={18}
+                      onChange={(e) => {
+                        setHostName(e.target.value);
+                        onUpdateHostProfile({ name: e.target.value });
+                      }}
+                      className="min-w-0 flex-1 bg-transparent text-sm font-bold text-white focus:outline-none"
+                    />
+                  ) : (
+                    <span className="truncate text-sm font-bold text-white">
+                      {member.name}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      member.connected ? 'bg-[#1DB954]' : 'bg-amber-400'
+                    }`}
+                  />
+                  {member.isHost ? (
+                    <span className="rounded-full bg-[#00E5FF]/20 px-2 py-0.5 text-[10px] font-bold text-[#00E5FF]">
+                      {member.isPlaying ? 'Házigazda' : 'Csak DJ'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveMember(member.clientId)}
+                      className="rounded-lg p-1.5 text-white/40 hover:text-red-300"
+                      aria-label="Eltávolítás"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
+            <div>
+              <p className="text-xs font-bold text-white">A Házigazda is játszik</p>
+              <p className="text-[11px] text-white/55">
+                Kikapcsolva csak DJ / játékvezető módban vezeted a kört
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSetHostPlaying(!(hostMember?.isPlaying ?? true))}
+              className={`h-7 w-12 rounded-full p-1 transition ${
+                (hostMember?.isPlaying ?? true) ? 'bg-[#1DB954]' : 'bg-white/20'
+              }`}
+            >
+              <div
+                className={`h-5 w-5 rounded-full bg-white transition ${
+                  (hostMember?.isPlaying ?? true) ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
+        {/* Music Source */}
+        <section className="rounded-3xl border border-white/10 bg-[#1A1230] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-white/85">
+              <Music2 className="h-4 w-4 text-[#1DB954]" />
+              Spotify listák (keverhető)
+            </h3>
+            {loadedTracks.length > 0 && (
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                <span className="rounded-full bg-[#1DB954]/20 px-2.5 py-0.5 text-xs font-bold text-[#1DB954]">
+                  {loadedTracks.length} dal kész
+                </span>
+                {duplicatesRemoved > 0 && (
+                  <span className="rounded-full bg-[#00E5FF]/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                    −{duplicatesRemoved} duplikátum
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {!spotifyUser ? (
+            <div className="mt-3 rounded-2xl border border-[#1DB954]/35 bg-[#1DB954]/10 p-4 text-center">
+              <p className="text-xs font-semibold text-white/80">
+                A zenék lejátszásához csak a Házigazdának kell Spotify fiók! Lépj be, és válassz egy vagy több listát (akár megosztott közös listát is).
+              </p>
+              <button
+                type="button"
+                onClick={onOpenSpotifyModal}
+                className="mt-3 inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1DB954] px-5 py-2.5 text-xs font-black text-black shadow-lg active:scale-95"
+              >
+                <Music2 className="h-4 w-4" />
+                Bejelentkezés Spotify-jal
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Link2 className="absolute left-3 top-2.5 h-4 w-4 text-white/40" />
+                  <input
+                    type="text"
+                    value={playlistInput}
+                    onChange={(e) => setPlaylistInput(e.target.value)}
+                    placeholder="Saját vagy megosztott lista link..."
+                    className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] py-2 pl-9 pr-3 text-xs text-white placeholder:text-white/35 focus:border-[#1DB954] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddPlaylistByUrl}
+                  className="rounded-xl bg-white/10 px-3 text-xs font-bold text-white"
+                >
+                  Hozzáad
+                </button>
+              </div>
+              <p className="text-[11px] text-white/50">
+                Több listát is kijelölhetsz egyszerre; az ismétlődő daloknál a régebbi év marad meg. Másik családtag listáját „Közös lista / Invite collaborators” módban érdemes megosztani.
+              </p>
+
+              {playlistError && (
+                <div className="rounded-xl bg-red-500/15 p-2.5 text-xs text-red-100">
+                  {playlistError}
+                </div>
+              )}
+              {trackWarning && (
+                <div className="flex items-start gap-2 rounded-xl bg-amber-500/15 p-2.5 text-xs text-amber-100">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <span>{trackWarning}</span>
+                </div>
+              )}
+
+              {loadingPlaylists ? (
+                <div className="flex items-center justify-center gap-2 py-4 text-xs text-white/60">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Listák betöltése...
+                </div>
+              ) : (
+                <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                  {playlists.map((pl) => {
+                    const selected = selectedPlaylistIds.includes(pl.id);
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedPlaylistIds((prev) =>
+                            prev.includes(pl.id)
+                              ? prev.filter((x) => x !== pl.id)
+                              : [...prev, pl.id]
+                          )
+                        }
+                        className={`flex w-full items-center justify-between gap-2.5 rounded-2xl border p-2 text-left transition ${
+                          selected
+                            ? 'border-[#1DB954] bg-[#1DB954]/15'
+                            : 'border-white/10 bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-white">
+                            {pl.name}
+                          </p>
+                          <p className="text-[11px] text-white/55">
+                            {pl.trackCount} dal • {pl.ownerName}
+                            {pl.collaborative ? (
+                              <span className="ml-1.5 rounded bg-[#00E5FF]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#00E5FF]">
+                                Közös lista
+                              </span>
+                            ) : !pl.isOwnedOrCollaborative ? (
+                              <span className="ml-1.5 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                Külső
+                              </span>
+                            ) : (
+                              <span className="ml-1.5 rounded bg-[#1DB954]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#1DB954]">
+                                Saját
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <div
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                            selected
+                              ? 'border-[#1DB954] bg-[#1DB954] text-black'
+                              : 'border-white/25'
+                          }`}
+                        >
+                          {selected && <Check className="h-3 w-3 stroke-[3]" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {loadedTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowYearEditor(true)}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-2 text-xs font-bold text-white/85"
+            >
+              <CalendarCog className="h-4 w-4 text-[#FFB800]" />
+              Évszámok ellenőrzése (Spoiler!)
+            </button>
+          )}
+        </section>
+
+        {/* Rules */}
+        <section className="space-y-3 rounded-3xl border border-white/10 bg-[#1A1230] p-4">
+          <div>
+            <p className="text-xs font-semibold text-white/65">Győzelmi cél</p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {[7, 10, 12].map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  onClick={() => setTargetCards(count)}
+                  className={`rounded-xl border py-2 text-xs font-extrabold ${
+                    targetCards === count
+                      ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                      : 'border-white/10 bg-white/5 text-white/70'
+                  }`}
+                >
+                  {count} kártya
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-white">
+              Zsetonok és Lopás (2 kezdő 🪙)
+            </span>
+            <button
+              type="button"
+              onClick={() => setEnableTokens((v) => !v)}
+              className={`h-7 w-12 rounded-full p-1 transition ${
+                enableTokens ? 'bg-[#1DB954]' : 'bg-white/20'
+              }`}
+            >
+              <div
+                className={`h-5 w-5 rounded-full bg-white transition ${
+                  enableTokens ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-white">
+              Dal indítása 30 mp-től
+            </span>
+            <button
+              type="button"
+              onClick={() => setStartAtMiddle((v) => !v)}
+              className={`h-7 w-12 rounded-full p-1 transition ${
+                startAtMiddle ? 'bg-[#FF2E93]' : 'bg-white/20'
+              }`}
+            >
+              <div
+                className={`h-5 w-5 rounded-full bg-white transition ${
+                  startAtMiddle ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
+        {startError && (
+          <div className="rounded-2xl border border-red-400/40 bg-red-500/15 p-3 text-xs font-semibold text-red-100">
+            {startError}
+          </div>
+        )}
+      </div>
+
+      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-md bg-gradient-to-t from-[#0E0A1A] via-[#0E0A1A]/95 to-transparent px-4 pb-5 pt-6">
+        <button
+          type="button"
+          disabled={loadingTracks}
+          onClick={handleLaunch}
+          className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-2xl transition active:scale-[0.98] disabled:opacity-50"
+        >
+          {loadingTracks && <Loader2 className="h-5 w-5 animate-spin" />}
+          Játék indítása! 🎉 ({playingCount} fő)
+        </button>
+      </div>
+
+      <YearEditorModal
+        isOpen={showYearEditor}
+        tracks={loadedTracks}
+        yearOverrides={yearOverrides}
+        onChangeYear={(tid, y) => setYearOverridesState(setYearOverride(tid, y))}
+        onResetYear={(tid) => setYearOverridesState(removeYearOverride(tid))}
+        onClose={() => setShowYearEditor(false)}
+      />
+    </div>
+  );
+}
+
+function GuestLobbyView({
+  initialRoomCode = '',
+  myClientId,
+  initialProfile,
+  lobby,
+  connectionStatus,
+  pendingApprovalMessage,
+  errorMessage,
+  onMinimizeToHome,
+  onLeaveRoom,
+  onJoinRoom,
+  onUpdateGuestProfile,
+  onReconnect,
+}: GuestLobbyProps) {
+  const [codeInput, setCodeInput] = useState(initialRoomCode.toUpperCase());
+  const [name, setName] = useState(initialProfile.name);
+  const [emoji, setEmoji] = useState(initialProfile.emoji);
+  const [color] = useState(
+    initialProfile.color || COLOR_CHOICES[Math.floor(Math.random() * COLOR_CHOICES.length)]
+  );
+  const [submitted, setSubmitted] = useState(Boolean(lobby));
+
+  const isInLobby = Boolean(
+    lobby?.members.some((m) => m.clientId === myClientId)
+  );
+
+  const handleSubmitJoin = () => {
+    const cleaned = codeInput.trim().toUpperCase();
+    if (cleaned.length < 4) return;
+    setSubmitted(true);
+    onJoinRoom(cleaned, {
+      name: name.trim() || 'Játékos',
+      emoji,
+      color,
+    });
+  };
+
+  return (
+    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-4">
+      <div className="flex items-center justify-between pb-4">
+        <button
+          type="button"
+          onClick={submitted ? onMinimizeToHome : onLeaveRoom}
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {submitted ? 'Főmenü' : 'Vissza'}
+        </button>
+        <span className="text-sm font-black text-white">Csatlakozás szobához</span>
+        {submitted ? (
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-200"
+          >
+            Kilépés
+          </button>
+        ) : (
+          <div className="w-16" />
+        )}
+      </div>
+
+      {!submitted ? (
+        <div className="flex flex-1 flex-col justify-between gap-5 pb-4">
+          <div className="space-y-4 rounded-3xl border border-white/15 bg-[#1A1230] p-5 shadow-xl">
+            <label className="block">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
+                4 karakteres szobakód
+              </span>
+              <input
+                type="text"
+                value={codeInput}
+                maxLength={6}
+                autoCapitalize="characters"
+                onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                placeholder="pl. K7M4"
+                className="mt-2 w-full rounded-2xl border border-white/20 bg-[#0E0A1A] py-4 text-center font-mono text-3xl font-black tracking-[0.25em] text-white placeholder:text-white/25 focus:border-[#00E5FF] focus:outline-none"
+              />
+            </label>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = EMOJI_CHOICES.indexOf(emoji);
+                  setEmoji(EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length]);
+                }}
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-[#0E0A1A] text-3xl active:scale-90"
+                title="Emoji váltása"
+              >
+                {emoji}
+              </button>
+              <label className="min-w-0 flex-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-white/60">
+                  Neved
+                </span>
+                <input
+                  type="text"
+                  value={name}
+                  maxLength={18}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Add meg a neved..."
+                  className="mt-1 w-full rounded-2xl border border-white/15 bg-[#0E0A1A] px-3.5 py-2.5 text-sm font-bold text-white focus:border-[#FF2E93] focus:outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
+          {errorMessage && (
+            <div className="rounded-2xl border border-red-400/40 bg-red-500/15 p-3 text-xs text-red-100">
+              {errorMessage}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={codeInput.trim().length < 4}
+            onClick={handleSubmitJoin}
+            className="glow-cyan flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] py-4 text-base font-black text-[#0E0A1A] shadow-xl transition active:scale-[0.98] disabled:opacity-40"
+          >
+            Csatlakozás a szobához 🚀
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col gap-4">
+          {/* Connection status */}
+          <div
+            className={`flex items-center justify-between rounded-2xl border p-3.5 text-xs font-bold ${
+              isInLobby && connectionStatus === 'connected'
+                ? 'border-[#1DB954]/50 bg-[#1DB954]/15 text-[#1DB954]'
+                : 'border-amber-400/40 bg-amber-500/15 text-amber-100'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {isInLobby && connectionStatus === 'connected' ? (
+                <>
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#1DB954]" />
+                  <span>Csatlakozva a(z) {codeInput} szobához</span>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Kapcsolódás a Házigazdához ({codeInput})...</span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="inline-flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1 text-[11px] text-white"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Újra
+            </button>
+          </div>
+
+          {errorMessage && (
+            <div className="rounded-2xl border border-red-400/40 bg-red-500/15 p-3 text-xs text-red-100">
+              {errorMessage}
+            </div>
+          )}
+
+          {/* Profile tweak in lobby */}
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#1A1230] p-3">
+            <button
+              type="button"
+              onClick={() => {
+                const idx = EMOJI_CHOICES.indexOf(emoji);
+                const nextEmoji = EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length];
+                setEmoji(nextEmoji);
+                onUpdateGuestProfile({ emoji: nextEmoji });
+              }}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0E0A1A] text-2xl"
+            >
+              {emoji}
+            </button>
+            <input
+              type="text"
+              value={name}
+              maxLength={18}
+              onChange={(e) => {
+                setName(e.target.value);
+                onUpdateGuestProfile({ name: e.target.value });
+              }}
+              className="min-w-0 flex-1 bg-transparent text-sm font-bold text-white focus:outline-none"
+            />
+          </div>
+
+          {lobby && (
+            <>
+              <div className="rounded-3xl border border-white/10 bg-[#1A1230] p-4">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-white/60">
+                  Bent lévő játékosok ({lobby.members.filter((m) => m.isPlaying).length})
+                </p>
+                <div className="mt-3 space-y-2">
+                  {lobby.members.map((m) => (
+                    <div
+                      key={m.clientId}
+                      className="flex items-center justify-between rounded-2xl bg-[#0E0A1A]/70 px-3 py-2 text-sm font-bold"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span>{m.emoji}</span>
+                        <span>{m.name}</span>
+                        {m.clientId === myClientId && (
+                          <span className="rounded-full bg-[#FF2E93]/25 px-2 py-0.5 text-[10px] text-pink-200">
+                            Te
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          m.connected ? 'bg-[#1DB954]' : 'bg-amber-400'
+                        }`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-xs text-white/75 space-y-1">
+                <p>
+                  🎵 <strong>Lista:</strong>{' '}
+                  {lobby.settings.playlistNames.join(', ') || 'Kiválasztás alatt...'} ({lobby.trackCount} dal)
+                </p>
+                <p>
+                  🏆 <strong>Cél:</strong> {lobby.settings.targetCards} kártya •{' '}
+                  {lobby.settings.enableTokens ? 'Zsetonok & lopás BE' : 'Zsetonok KI'}
+                </p>
+              </div>
+            </>
+          )}
+
+          {pendingApprovalMessage ? (
+            <div className="rounded-3xl border border-[#00E5FF]/45 bg-[#00E5FF]/10 p-5 text-center shadow-lg">
+              <Clock className="mx-auto h-8 w-8 animate-pulse text-[#00E5FF]" />
+              <p className="mt-2.5 text-sm font-black text-white">
+                Menetközbeni csatlakozás folyamatban
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-cyan-100">
+                {pendingApprovalMessage}
+              </p>
+              <p className="mt-2 text-[11px] text-white/60">
+                A Házigazda most választja ki, hány kezdőkártyával szállsz be. Amint elfogad, automatikusan belépsz a játékba!
+              </p>
+            </div>
+          ) : (
+            <div className="mt-auto rounded-2xl border border-dashed border-white/15 p-4 text-center text-xs text-white/60">
+              Várakozás, amíg a Házigazda elindítja a játékot...
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

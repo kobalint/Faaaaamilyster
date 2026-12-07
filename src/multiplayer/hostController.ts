@@ -1,0 +1,810 @@
+import {
+  MAX_PLAYERS,
+  addPlayerMidGame,
+  advanceTurn,
+  buyFreeCardWithTokens,
+  confirmPlacement,
+  createGame,
+  drawNextTrack,
+  overrideCurrentTrackYearOnReveal,
+  revealAndScore,
+  skipTrackWithToken,
+  toggleBonusTokenOnReveal,
+  toggleStealAttempt,
+} from '../game/engine';
+import type {
+  GameSettings,
+  GameState,
+  PlayerSetupInput,
+  Track,
+} from '../types/game';
+import type {
+  ClientAction,
+  HostBroadcast,
+  LobbyState,
+  PendingJoinRequest,
+  PlaybackCommand,
+  PlaybackMirror,
+  PublicGameState,
+  RoomMember,
+} from './protocol';
+import { sanitizeGameStateForClients } from './protocol';
+import type { HostRoomSnapshot } from '../services/storage';
+import type { RoomTransport } from './transport';
+
+export interface HostPlaybackHandlers {
+  playTrack: (track: Track, offsetMs: number) => Promise<void>;
+  togglePlay: (track: Track) => Promise<void>;
+  restartTrack: (track: Track) => Promise<void>;
+  seekDelta: (deltaMs: number) => Promise<void>;
+  pausePlayback: () => Promise<void>;
+  onYearOverride?: (trackId: string, year: number) => void;
+}
+
+export interface HostControllerOptions {
+  roomCode: string;
+  hostClientId: string;
+  hostProfile: { name: string; emoji: string; color: string };
+  settings: GameSettings;
+  tracks: Track[];
+  transport: RoomTransport;
+  playbackHandlers: HostPlaybackHandlers;
+  onLobbyChange: (lobby: LobbyState) => void;
+  onPublicStateChange: (state: PublicGameState | null) => void;
+  onErrorToast?: (msg: string) => void;
+  restoredSnapshot?: HostRoomSnapshot;
+  onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
+}
+
+const GUEST_COLORS = [
+  '#00E5FF',
+  '#FFB800',
+  '#22C55E',
+  '#A855F7',
+  '#FF7A00',
+  '#EC4899',
+  '#38BDF8',
+  '#84CC16',
+  '#F43F5E',
+  '#14B8A6',
+];
+
+export class HostSessionController {
+  private readonly roomCode: string;
+  private readonly hostClientId: string;
+  private readonly transport: RoomTransport;
+  private readonly playbackHandlers: HostPlaybackHandlers;
+  private readonly onLobbyChange: (lobby: LobbyState) => void;
+  private readonly onPublicStateChange: (state: PublicGameState | null) => void;
+  private readonly onErrorToast?: (msg: string) => void;
+  private readonly onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
+
+  private members: RoomMember[] = [];
+  private peerToClient = new Map<string, string>();
+  private settings: GameSettings;
+  private tracks: Track[];
+  private gameState: GameState | null = null;
+  private stealPassPlayerIds = new Set<string>();
+  private pendingJoinRequests = new Map<string, PendingJoinRequest>();
+  private playback: PlaybackMirror = {
+    isPlaying: false,
+    isLoading: false,
+    error: null,
+  };
+  private unsubs: Array<() => void> = [];
+  private closed = false;
+
+  constructor(opts: HostControllerOptions) {
+    this.roomCode = opts.roomCode.toUpperCase();
+    this.hostClientId = opts.hostClientId;
+    this.transport = opts.transport;
+    this.playbackHandlers = opts.playbackHandlers;
+    this.settings = opts.settings;
+    this.tracks = opts.tracks;
+    this.onLobbyChange = opts.onLobbyChange;
+    this.onPublicStateChange = opts.onPublicStateChange;
+    this.onErrorToast = opts.onErrorToast;
+    this.onPersistSnapshot = opts.onPersistSnapshot;
+
+    if (opts.restoredSnapshot) {
+      this.members = opts.restoredSnapshot.members.map((m) => ({
+        ...m,
+        peerId: null,
+        connected: m.clientId === opts.hostClientId,
+      }));
+      this.settings = opts.restoredSnapshot.settings;
+      this.tracks = opts.restoredSnapshot.tracks;
+      this.gameState = opts.restoredSnapshot.gameState;
+      this.stealPassPlayerIds = new Set(
+        opts.restoredSnapshot.stealPassPlayerIds || []
+      );
+    } else {
+      this.members = [
+        {
+          clientId: opts.hostClientId,
+          peerId: null,
+          name: opts.hostProfile.name.trim() || 'Házigazda',
+          emoji: opts.hostProfile.emoji,
+          color: opts.hostProfile.color,
+          isHost: true,
+          isPlaying: true,
+          connected: true,
+        },
+      ];
+    }
+
+    this.unsubs.push(
+      this.transport.onMessage((env, fromPeerId) => {
+        if (this.closed || env.kind !== 'client') return;
+        this.handleClientAction(env.action, fromPeerId);
+      }),
+      this.transport.onPeerJoin((peerId) => {
+        if (this.closed) return;
+        // Immediately greet newly joined peer so they discover hostPeerId right away
+        if (this.gameState) {
+          this.sendToPeer(peerId, {
+            type: 'GAME_SYNC',
+            state: this.getPublicGameState()!,
+          });
+        } else {
+          this.sendToPeer(peerId, {
+            type: 'LOBBY_SYNC',
+            lobby: this.getLobbyState(),
+          });
+        }
+      }),
+      this.transport.onPeerLeave((peerId) => {
+        if (this.closed) return;
+        const clientId = this.peerToClient.get(peerId);
+        this.peerToClient.delete(peerId);
+        if (!clientId) return;
+
+        // Only mark disconnected if no other active peerId maps to this clientId
+        const stillMapped = Array.from(this.peerToClient.values()).includes(
+          clientId
+        );
+        if (!stillMapped) {
+          this.members = this.members.map((m) =>
+            m.clientId === clientId ? { ...m, peerId: null, connected: false } : m
+          );
+          const pendingReq = this.pendingJoinRequests.get(clientId);
+          if (pendingReq && pendingReq.peerId === peerId) {
+            this.pendingJoinRequests.delete(clientId);
+          }
+          this.syncAll();
+        }
+      })
+    );
+
+    this.onLobbyChange(this.getLobbyState());
+    if (this.gameState) {
+      this.onPublicStateChange(this.getPublicGameState());
+    }
+    this.persistSnapshot();
+  }
+
+  exportSnapshot(): HostRoomSnapshot {
+    return {
+      roomCode: this.roomCode,
+      hostClientId: this.hostClientId,
+      members: this.members,
+      settings: this.settings,
+      tracks: this.tracks,
+      gameState: this.gameState,
+      stealPassPlayerIds: Array.from(this.stealPassPlayerIds),
+      savedAt: Date.now(),
+    };
+  }
+
+  reannounceToPeers(): void {
+    if (this.closed) return;
+    this.syncAll();
+  }
+
+  private persistSnapshot(): void {
+    this.onPersistSnapshot?.(this.exportSnapshot());
+  }
+
+  getLobbyState(): LobbyState {
+    const host = this.members.find((m) => m.isHost);
+    return {
+      roomCode: this.roomCode,
+      hostClientId: this.hostClientId,
+      hostName: host?.name || 'Házigazda',
+      members: this.members,
+      settings: this.settings,
+      trackCount: this.tracks.length,
+      started: Boolean(this.gameState),
+    };
+  }
+
+  getPublicGameState(): PublicGameState | null {
+    if (!this.gameState) return null;
+    const connectedIds = new Set(
+      this.members.filter((m) => m.connected).map((m) => m.clientId)
+    );
+    return sanitizeGameStateForClients(this.gameState, {
+      roomCode: this.roomCode,
+      hostClientId: this.hostClientId,
+      connectedClientIds: connectedIds,
+      stealPassPlayerIds: Array.from(this.stealPassPlayerIds),
+      playback: this.playback,
+      pendingJoinRequests: Array.from(this.pendingJoinRequests.values()),
+    });
+  }
+
+  setHostPlaying(isPlaying: boolean): void {
+    this.members = this.members.map((m) =>
+      m.isHost ? { ...m, isPlaying } : m
+    );
+    this.syncAll();
+  }
+
+  updateHostProfile(patch: { name?: string; emoji?: string; color?: string }): void {
+    this.members = this.members.map((m) =>
+      m.isHost
+        ? {
+            ...m,
+            name: patch.name !== undefined ? patch.name : m.name,
+            emoji: patch.emoji !== undefined ? patch.emoji : m.emoji,
+            color: patch.color !== undefined ? patch.color : m.color,
+          }
+        : m
+    );
+    this.syncAll();
+  }
+
+  updateSettingsAndTracks(settings: GameSettings, tracks: Track[]): void {
+    this.settings = settings;
+    this.tracks = tracks;
+    this.syncAll();
+  }
+
+  removeMember(clientId: string): void {
+    if (clientId === this.hostClientId) return;
+    const member = this.members.find((m) => m.clientId === clientId);
+    if (member?.peerId) {
+      this.sendToPeer(member.peerId, {
+        type: 'ROOM_CLOSED',
+        reason: 'A Házigazda eltávolított a szobából.',
+      });
+      this.peerToClient.delete(member.peerId);
+    }
+    this.members = this.members.filter((m) => m.clientId !== clientId);
+    this.syncAll();
+  }
+
+  setPlaybackStatus(patch: Partial<PlaybackMirror>): void {
+    this.playback = { ...this.playback, ...patch };
+    this.syncGameOnly();
+  }
+
+  startGame(): void {
+    const playingMembers = this.members.filter((m) => m.isPlaying);
+    const playersInput: PlayerSetupInput[] = playingMembers.map((m) => ({
+      id: m.clientId,
+      name: m.name.trim() || 'Játékos',
+      color: m.color,
+      emoji: m.emoji,
+    }));
+
+    const created = createGame(playersInput, this.tracks, this.settings);
+    this.gameState = created;
+    this.stealPassPlayerIds.clear();
+    this.pendingJoinRequests.clear();
+    this.playback = { isPlaying: false, isLoading: false, error: null };
+    this.syncAll();
+  }
+
+  playAgain(): void {
+    this.playbackHandlers.pausePlayback().catch(() => undefined);
+    this.startGame();
+  }
+
+  dispatchLocalAction(action: ClientAction): void {
+    this.handleClientAction(action, null);
+  }
+
+  async closeRoom(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.playbackHandlers.pausePlayback().catch(() => undefined);
+    this.broadcast({
+      type: 'ROOM_CLOSED',
+      reason: 'A Házigazda bezárta a szobát.',
+    });
+    this.unsubs.forEach((u) => u());
+    this.unsubs = [];
+    await this.transport.leave();
+  }
+
+  private sendToPeer(peerId: string, message: HostBroadcast): void {
+    this.transport.sendToPeer(peerId, { kind: 'host', message });
+  }
+
+  private broadcast(message: HostBroadcast): void {
+    this.transport.broadcast({ kind: 'host', message });
+  }
+
+  private sendError(clientId: string, peerId: string | null, message: string): void {
+    if (peerId) {
+      this.sendToPeer(peerId, {
+        type: 'ERROR_TOAST',
+        targetClientId: clientId,
+        message,
+      });
+    } else {
+      this.onErrorToast?.(message);
+    }
+  }
+
+  private syncAll(): void {
+    const lobby = this.getLobbyState();
+    this.onLobbyChange(lobby);
+    this.broadcast({ type: 'LOBBY_SYNC', lobby });
+
+    const pub = this.getPublicGameState();
+    this.onPublicStateChange(pub);
+    if (pub) {
+      this.broadcast({ type: 'GAME_SYNC', state: pub });
+    }
+    this.persistSnapshot();
+  }
+
+  private syncGameOnly(): void {
+    const pub = this.getPublicGameState();
+    this.onPublicStateChange(pub);
+    if (pub) {
+      this.broadcast({ type: 'GAME_SYNC', state: pub });
+    }
+    this.persistSnapshot();
+  }
+
+  private isHostOrActive(clientId: string): boolean {
+    if (clientId === this.hostClientId) return true;
+    if (!this.gameState) return false;
+    const active = this.gameState.players[this.gameState.currentPlayerIndex];
+    return active?.id === clientId;
+  }
+
+  private handleClientAction(action: ClientAction, fromPeerId: string | null): void {
+    if (fromPeerId) {
+      this.peerToClient.set(fromPeerId, action.clientId);
+    }
+
+    switch (action.type) {
+      case 'JOIN_LOBBY': {
+        const existing = this.members.find((m) => m.clientId === action.clientId);
+        if (existing) {
+          this.members = this.members.map((m) =>
+            m.clientId === action.clientId
+              ? {
+                  ...m,
+                  peerId: fromPeerId ?? m.peerId,
+                  name: action.name.trim() || m.name,
+                  emoji: action.emoji || m.emoji,
+                  color: action.color || m.color,
+                  connected: true,
+                }
+              : m
+          );
+          this.syncAll();
+          return;
+        }
+
+        const playingCount = this.gameState
+          ? this.gameState.players.length
+          : this.members.filter((m) => m.isPlaying).length;
+        if (playingCount >= MAX_PLAYERS) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            `A szoba megtelt (maximum ${MAX_PLAYERS} játékos).`
+          );
+          return;
+        }
+
+        if (this.gameState) {
+          if (this.gameState.turnPhase === 'gameover') {
+            this.sendError(
+              action.clientId,
+              fromPeerId,
+              'A játék már véget ért ebben a szobában.'
+            );
+            return;
+          }
+
+          const fallbackColor =
+            GUEST_COLORS[
+              (this.gameState.players.length + this.pendingJoinRequests.size) %
+                GUEST_COLORS.length
+            ];
+          this.pendingJoinRequests.set(action.clientId, {
+            clientId: action.clientId,
+            peerId: fromPeerId,
+            name: action.name.trim() || `${this.gameState.players.length + 1}. játékos`,
+            emoji: action.emoji || '🎧',
+            color: action.color || fallbackColor,
+            requestedAt: Date.now(),
+          });
+
+          const pendingMsg =
+            'Csatlakozási kérelem elküldve! Várakozás a Házigazda jóváhagyására…';
+          if (fromPeerId) {
+            this.sendToPeer(fromPeerId, {
+              type: 'JOIN_PENDING',
+              targetClientId: action.clientId,
+              message: pendingMsg,
+            });
+          }
+          this.syncGameOnly();
+          return;
+        }
+
+        const fallbackColor =
+          GUEST_COLORS[(this.members.length - 1) % GUEST_COLORS.length];
+        this.members = [
+          ...this.members,
+          {
+            clientId: action.clientId,
+            peerId: fromPeerId,
+            name: action.name.trim() || `${this.members.length + 1}. játékos`,
+            emoji: action.emoji || '🎧',
+            color: action.color || fallbackColor,
+            isHost: false,
+            isPlaying: true,
+            connected: true,
+          },
+        ];
+        this.syncAll();
+        return;
+      }
+
+      case 'UPDATE_PROFILE': {
+        const pending = this.pendingJoinRequests.get(action.clientId);
+        if (pending) {
+          this.pendingJoinRequests.set(action.clientId, {
+            ...pending,
+            peerId: fromPeerId ?? pending.peerId,
+            name: action.name.trim() || pending.name,
+            emoji: action.emoji || pending.emoji,
+            color: action.color || pending.color,
+          });
+          this.syncGameOnly();
+          return;
+        }
+        this.members = this.members.map((m) =>
+          m.clientId === action.clientId
+            ? {
+                ...m,
+                peerId: fromPeerId ?? m.peerId,
+                name: action.name.trim() || m.name,
+                emoji: action.emoji || m.emoji,
+                color: action.color || m.color,
+                connected: true,
+              }
+            : m
+        );
+        this.syncAll();
+        return;
+      }
+
+      case 'REJOIN': {
+        const known = this.members.find((m) => m.clientId === action.clientId);
+        if (!known) {
+          if (fromPeerId) {
+            this.sendToPeer(fromPeerId, {
+              type: 'LOBBY_SYNC',
+              lobby: this.getLobbyState(),
+            });
+          }
+          return;
+        }
+        this.members = this.members.map((m) =>
+          m.clientId === action.clientId
+            ? { ...m, peerId: fromPeerId ?? m.peerId, connected: true }
+            : m
+        );
+        this.syncAll();
+        return;
+      }
+
+      default:
+        break;
+    }
+
+    if (!this.gameState) return;
+
+    switch (action.type) {
+      case 'START_TURN': {
+        if (!this.isHostOrActive(action.clientId)) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'Csak a soron következő játékos vagy a Házigazda indíthatja a kört.'
+          );
+          return;
+        }
+        if (this.gameState.turnPhase !== 'ready') return;
+        const next = drawNextTrack(this.gameState);
+        this.gameState = next;
+        this.stealPassPlayerIds.clear();
+        this.syncGameOnly();
+        if (next.currentTrack) {
+          const offset = next.settings.startAtMiddle ? 30000 : 0;
+          this.triggerPlaybackStart(next.currentTrack, offset);
+        }
+        return;
+      }
+
+      case 'BUY_FREE_CARD': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'ready') return;
+        this.gameState = buyFreeCardWithTokens(this.gameState);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'PLAYBACK_CMD': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'listening' || !this.gameState.currentTrack) {
+          return;
+        }
+        this.executePlaybackCommand(action.command, this.gameState.currentTrack);
+        return;
+      }
+
+      case 'SKIP_TRACK': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'listening') return;
+        const next = skipTrackWithToken(this.gameState);
+        if (next === this.gameState) return;
+        this.gameState = next;
+        this.syncGameOnly();
+        if (next.currentTrack) {
+          const offset = next.settings.startAtMiddle ? 30000 : 0;
+          this.triggerPlaybackStart(next.currentTrack, offset);
+        }
+        return;
+      }
+
+      case 'CONFIRM_PLACEMENT': {
+        if (!this.isHostOrActive(action.clientId)) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'Nem te vagy a soron következő játékos.'
+          );
+          return;
+        }
+        if (this.gameState.turnPhase !== 'listening') return;
+        const next = confirmPlacement(
+          this.gameState,
+          action.slotIndex,
+          action.guess
+        );
+        this.gameState = next;
+        this.stealPassPlayerIds.clear();
+        if (next.turnPhase === 'reveal') {
+          this.stopPlaybackQuietly();
+        }
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'TOGGLE_STEAL': {
+        if (this.gameState.turnPhase !== 'steal') return;
+        const active = this.gameState.players[this.gameState.currentPlayerIndex];
+        if (action.clientId === active.id) return;
+        const challenger = this.gameState.players.find(
+          (p) => p.id === action.clientId
+        );
+        if (!challenger || challenger.tokens < 1) return;
+
+        // Notify if another player already claimed that slot
+        const takenByOther = this.gameState.stealAttempts.some(
+          (a) =>
+            a.playerId !== action.clientId && a.slotIndex === action.slotIndex
+        );
+        if (takenByOther) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'Ezt a helyet már lefoglalta valaki más!'
+          );
+          return;
+        }
+
+        this.stealPassPlayerIds.delete(action.clientId);
+        this.gameState = toggleStealAttempt(
+          this.gameState,
+          action.clientId,
+          action.slotIndex
+        );
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'PASS_STEAL': {
+        if (this.gameState.turnPhase !== 'steal') return;
+        const active = this.gameState.players[this.gameState.currentPlayerIndex];
+        if (action.clientId === active.id) return;
+        // Remove any previous steal attempt from this player and mark passed
+        this.gameState = {
+          ...this.gameState,
+          stealAttempts: this.gameState.stealAttempts.filter(
+            (a) => a.playerId !== action.clientId
+          ),
+        };
+        this.stealPassPlayerIds.add(action.clientId);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'REVEAL_NOW': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'steal') return;
+        this.stopPlaybackQuietly();
+        this.gameState = revealAndScore(this.gameState);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'TOGGLE_BONUS_TOKEN': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'reveal') return;
+        this.gameState = toggleBonusTokenOnReveal(this.gameState);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'OVERRIDE_YEAR': {
+        if (action.clientId !== this.hostClientId) return;
+        if (this.gameState.turnPhase !== 'reveal' || !this.gameState.currentTrack) {
+          return;
+        }
+        if (action.year < 1900 || action.year > 2030) return;
+        this.playbackHandlers.onYearOverride?.(
+          this.gameState.currentTrack.id,
+          action.year
+        );
+        this.gameState = overrideCurrentTrackYearOnReveal(
+          this.gameState,
+          action.year
+        );
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'NEXT_TURN': {
+        if (!this.isHostOrActive(action.clientId)) return;
+        if (this.gameState.turnPhase !== 'reveal') return;
+        this.stealPassPlayerIds.clear();
+        this.playback = { isPlaying: false, isLoading: false, error: null };
+        this.gameState = advanceTurn(this.gameState);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'APPROVE_LATE_JOIN': {
+        if (action.clientId !== this.hostClientId) return;
+        if (!this.gameState || this.gameState.turnPhase === 'gameover') return;
+        const req = this.pendingJoinRequests.get(action.targetClientId);
+        if (!req) return;
+
+        if (this.gameState.players.length >= MAX_PLAYERS) {
+          this.pendingJoinRequests.delete(action.targetClientId);
+          if (req.peerId) {
+            this.sendError(
+              req.clientId,
+              req.peerId,
+              `A szoba megtelt (maximum ${MAX_PLAYERS} játékos).`
+            );
+          }
+          this.syncGameOnly();
+          return;
+        }
+
+        this.pendingJoinRequests.delete(action.targetClientId);
+        if (!this.members.some((m) => m.clientId === req.clientId)) {
+          this.members = [
+            ...this.members,
+            {
+              clientId: req.clientId,
+              peerId: req.peerId,
+              name: req.name,
+              emoji: req.emoji,
+              color: req.color,
+              isHost: false,
+              isPlaying: true,
+              connected: true,
+            },
+          ];
+        }
+
+        this.gameState = addPlayerMidGame(
+          this.gameState,
+          {
+            id: req.clientId,
+            name: req.name,
+            color: req.color,
+            emoji: req.emoji,
+          },
+          action.starterCardCount
+        );
+        this.syncAll();
+        return;
+      }
+
+      case 'REJECT_LATE_JOIN': {
+        if (action.clientId !== this.hostClientId) return;
+        const req = this.pendingJoinRequests.get(action.targetClientId);
+        if (!req) return;
+        this.pendingJoinRequests.delete(action.targetClientId);
+        if (req.peerId) {
+          this.sendToPeer(req.peerId, {
+            type: 'ROOM_CLOSED',
+            reason: 'A Házigazda elutasította a csatlakozást.',
+          });
+          this.peerToClient.delete(req.peerId);
+        }
+        this.syncGameOnly();
+        return;
+      }
+    }
+  }
+
+  private triggerPlaybackStart(track: Track, offsetMs: number): void {
+    this.setPlaybackStatus({ isLoading: true, error: null });
+    this.playbackHandlers
+      .playTrack(track, offsetMs)
+      .then(() => {
+        this.setPlaybackStatus({ isPlaying: true, isLoading: false, error: null });
+      })
+      .catch((err) => {
+        this.setPlaybackStatus({
+          isPlaying: false,
+          isLoading: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Nem sikerült elindítani a Spotify lejátszást.',
+        });
+      });
+  }
+
+  private executePlaybackCommand(command: PlaybackCommand, track: Track): void {
+    this.setPlaybackStatus({ isLoading: true, error: null });
+    const promise =
+      command === 'toggle'
+        ? this.playbackHandlers.togglePlay(track)
+        : command === 'restart'
+          ? this.playbackHandlers.restartTrack(track)
+          : command === 'seek_back'
+            ? this.playbackHandlers.seekDelta(-10000)
+            : this.playbackHandlers.seekDelta(15000);
+
+    promise
+      .then(() => {
+        const nextPlaying =
+          command === 'toggle' ? !this.playback.isPlaying : true;
+        this.setPlaybackStatus({
+          isPlaying: nextPlaying,
+          isLoading: false,
+          error: null,
+        });
+      })
+      .catch((err) => {
+        this.setPlaybackStatus({
+          isLoading: false,
+          error:
+            err instanceof Error ? err.message : 'Lejátszási hiba történt.',
+        });
+      });
+  }
+
+  private stopPlaybackQuietly(): void {
+    this.playback = { ...this.playback, isPlaying: false, isLoading: false };
+    this.playbackHandlers.pausePlayback().catch(() => undefined);
+  }
+}

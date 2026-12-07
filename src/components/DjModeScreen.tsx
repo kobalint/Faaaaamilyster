@@ -1,0 +1,342 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Home,
+  SkipForward,
+  Smartphone,
+  Timer,
+} from 'lucide-react';
+import type { GameSettings, SpotifyDevice, Track } from '../types/game';
+import {
+  getPlaybackPositionMs,
+  pausePlayback,
+  playTrack,
+  resumePlayback,
+  seekPlayback,
+} from '../services/spotifyPlayer';
+import { getAppPrefs, updateAppPrefs } from '../services/storage';
+import { impactLight, impactMedium } from '../utils/haptics';
+import { shuffleArray } from '../utils/shuffle';
+import {
+  playCardFlip,
+  startDemoSynthGroove,
+  stopDemoSynthGroove,
+} from '../utils/soundEffects';
+import { DevicePicker } from './DevicePicker';
+import { RevealCard } from './RevealCard';
+import { VinylPlayer } from './VinylPlayer';
+
+interface DjModeScreenProps {
+  tracks: Track[];
+  settings: GameSettings;
+  onExit: () => void;
+}
+
+export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
+  const [deck, setDeck] = useState<Track[]>(() => shuffleArray(tracks));
+  const [cursor, setCursor] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [history, setHistory] = useState<Track[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
+    () => getAppPrefs().preferredDeviceId
+  );
+
+  const [timerSetting, setTimerSetting] = useState<0 | 30 | 60>(0);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+
+  const currentTrack = useMemo(() => deck[cursor] || tracks[0], [deck, cursor, tracks]);
+  const isDemo = settings.isDemoMode;
+
+  useEffect(() => {
+    return () => {
+      stopDemoSynthGroove();
+      if (!isDemo) {
+        pausePlayback(preferredDeviceId).catch(() => undefined);
+      }
+    };
+  }, [isDemo, preferredDeviceId]);
+
+  const startTrack = useCallback(
+    async (track: Track, offsetMs: number) => {
+      setAudioError(null);
+      if (timerSetting > 0) {
+        setSecondsLeft(timerSetting);
+      } else {
+        setSecondsLeft(null);
+      }
+
+      if (isDemo) {
+        startDemoSynthGroove(track.year);
+        setIsPlaying(true);
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        await playTrack(track.uri, preferredDeviceId, offsetMs);
+        setIsPlaying(true);
+      } catch (err) {
+        setIsPlaying(false);
+        setAudioError(
+          err instanceof Error
+            ? err.message
+            : 'Nem sikerült elindítani a dalt a Spotify-on.'
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [isDemo, preferredDeviceId, timerSetting]
+  );
+
+  useEffect(() => {
+    if (currentTrack) {
+      startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursor, deck]);
+
+  // Optional countdown timer
+  useEffect(() => {
+    if (!isPlaying || secondsLeft === null || secondsLeft <= 0 || revealed) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setSecondsLeft((s) => (s !== null ? Math.max(0, s - 1) : null));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [isPlaying, secondsLeft, revealed]);
+
+  useEffect(() => {
+    if (secondsLeft === 0 && isPlaying && !revealed) {
+      setIsPlaying(false);
+      if (isDemo) {
+        stopDemoSynthGroove();
+      } else {
+        pausePlayback(preferredDeviceId).catch(() => undefined);
+      }
+    }
+  }, [secondsLeft, isPlaying, revealed, isDemo, preferredDeviceId]);
+
+  const handleTogglePlay = async () => {
+    if (!currentTrack) return;
+    impactLight();
+    if (isDemo) {
+      if (isPlaying) {
+        stopDemoSynthGroove();
+        setIsPlaying(false);
+      } else {
+        startDemoSynthGroove(currentTrack.year);
+        setIsPlaying(true);
+      }
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      if (isPlaying) {
+        await pausePlayback(preferredDeviceId);
+        setIsPlaying(false);
+      } else {
+        await resumePlayback(preferredDeviceId);
+        setIsPlaying(true);
+      }
+    } catch {
+      await startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleReveal = () => {
+    impactMedium();
+    playCardFlip();
+    setRevealed(true);
+    if (currentTrack && !history.some((h) => h.id === currentTrack.id)) {
+      setHistory((prev) => [currentTrack, ...prev]);
+    }
+  };
+
+  const handleNext = () => {
+    impactMedium();
+    setRevealed(false);
+    if (cursor + 1 >= deck.length) {
+      setDeck(shuffleArray(tracks));
+      setCursor(0);
+    } else {
+      setCursor((c) => c + 1);
+    }
+  };
+
+  const handleSelectDevice = (device: SpotifyDevice) => {
+    setPreferredDeviceId(device.id);
+    updateAppPrefs({ preferredDeviceId: device.id });
+    if (currentTrack) {
+      startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
+    }
+  };
+
+  return (
+    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+      {/* Header */}
+      <header className="flex items-center justify-between pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            stopDemoSynthGroove();
+            if (!isDemo) pausePlayback(preferredDeviceId).catch(() => undefined);
+            onExit();
+          }}
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
+        >
+          <Home className="h-4 w-4" />
+        </button>
+
+        <div className="rounded-full border border-white/15 bg-[#1A1230] px-3.5 py-1.5 text-xs font-extrabold text-white">
+          🎧 DJ mód • {cursor + 1} / {deck.length}
+        </div>
+
+        {!isDemo ? (
+          <button
+            type="button"
+            onClick={() => setShowDevicePicker(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-[#1DB954]"
+          >
+            <Smartphone className="h-4 w-4" />
+          </button>
+        ) : (
+          <div className="w-9" />
+        )}
+      </header>
+
+      {/* Timer selector */}
+      <div className="mb-3 flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-3 py-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 font-bold text-white/70">
+          <Timer className="h-4 w-4 text-[#00E5FF]" />
+          Időzítő:
+          {secondsLeft !== null && (
+            <strong className="ml-1 text-[#FFB800]">{secondsLeft} mp</strong>
+          )}
+        </span>
+        <div className="flex gap-1.5">
+          {([0, 30, 60] as const).map((sec) => (
+            <button
+              key={sec}
+              type="button"
+              onClick={() => {
+                setTimerSetting(sec);
+                setSecondsLeft(sec > 0 ? sec : null);
+              }}
+              className={`rounded-lg px-2.5 py-1 font-bold ${
+                timerSetting === sec
+                  ? 'bg-[#00E5FF] text-[#0E0A1A]'
+                  : 'bg-white/10 text-white/75'
+              }`}
+            >
+              {sec === 0 ? 'Ki' : `${sec}s`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col justify-between gap-4 pb-2">
+        <VinylPlayer
+          isPlaying={isPlaying}
+          isLoading={isLoading}
+          isDemoMode={isDemo}
+          errorMessage={audioError}
+          onTogglePlay={handleTogglePlay}
+          onRestart={() => currentTrack && startTrack(currentTrack, 0)}
+          onSeekDelta={async (delta) => {
+            if (isDemo) return;
+            const pos = (await getPlaybackPositionMs()) ?? 30000;
+            await seekPlayback(Math.max(0, pos + delta), preferredDeviceId);
+          }}
+          onOpenDevicePicker={!isDemo ? () => setShowDevicePicker(true) : undefined}
+        />
+
+        {revealed && currentTrack ? (
+          <RevealCard track={currentTrack} />
+        ) : (
+          <div className="flex min-h-[160px] flex-col items-center justify-center rounded-3xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center">
+            <p className="text-sm font-bold text-white/80">
+              A dal címe és éve rejtve van
+            </p>
+            <p className="mt-1 text-xs text-white/50">
+              Ha készen álltok, koppints a Felfedés gombra!
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          {!revealed ? (
+            <button
+              type="button"
+              onClick={handleReveal}
+              className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+            >
+              <Eye className="h-5 w-5" />
+              Felfedés!
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleNext}
+              className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+            >
+              <SkipForward className="h-5 w-5" />
+              Következő dal
+            </button>
+          )}
+
+          {/* History drawer */}
+          <button
+            type="button"
+            onClick={() => setShowHistory((v) => !v)}
+            className="flex w-full items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-2.5 text-xs font-bold text-white/75"
+          >
+            <span>Eddig felfedett dalok ({history.length})</span>
+            {showHistory ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+
+          {showHistory && history.length > 0 && (
+            <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-2xl border border-white/10 bg-[#140E26] p-3">
+              {history.map((h) => (
+                <div
+                  key={h.id}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="truncate text-white/85">
+                    {h.artists} – {h.title}
+                  </span>
+                  <span className="shrink-0 font-black text-[#FFB800]">
+                    {h.year}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <DevicePicker
+        isOpen={showDevicePicker}
+        selectedDeviceId={preferredDeviceId}
+        onSelectDevice={handleSelectDevice}
+        onClose={() => setShowDevicePicker(false)}
+      />
+    </div>
+  );
+}

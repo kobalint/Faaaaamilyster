@@ -1,0 +1,338 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addPlayerMidGame,
+  advanceTurn,
+  buyFreeCardWithTokens,
+  confirmPlacement,
+  createGame,
+  drawNextTrack,
+  isValidPlacement,
+  MAX_PLAYERS,
+  MAX_TOKENS,
+  overrideCurrentTrackYearOnReveal,
+  revealAndScore,
+  skipTrackWithToken,
+  toggleBonusTokenOnReveal,
+  toggleStealAttempt,
+} from './engine';
+import type { GameSettings, PlayerSetupInput, Track } from '../types/game';
+
+function makeTrack(id: string, year: number): Track {
+  return {
+    id,
+    uri: `spotify:track:${id}`,
+    title: `Song ${id}`,
+    artists: `Artist ${id}`,
+    albumName: `Album ${id}`,
+    releaseDate: String(year),
+    year,
+    originalYear: year,
+    durationMs: 180000,
+  };
+}
+
+const PLAYERS: PlayerSetupInput[] = [
+  { id: 'p1', name: 'Anya', color: '#FF2E93', emoji: '🦊' },
+  { id: 'p2', name: 'Apa', color: '#00E5FF', emoji: '🐻' },
+  { id: 'p3', name: 'Bence', color: '#FFB800', emoji: '🚀' },
+];
+
+const SETTINGS: GameSettings = {
+  targetCards: 5,
+  enableTokens: true,
+  startingTokens: 2,
+  startAtMiddle: false,
+  playlistIds: ['demo'],
+  playlistNames: ['Demo'],
+  isDemoMode: true,
+};
+
+describe('isValidPlacement', () => {
+  const timeline = [makeTrack('a', 1980), makeTrack('b', 1995), makeTrack('c', 2010)];
+
+  it('validates before, between, after, and exact year ties', () => {
+    expect(isValidPlacement(timeline, 0, 1975)).toBe(true);
+    expect(isValidPlacement(timeline, 0, 1980)).toBe(true); // tie before
+    expect(isValidPlacement(timeline, 1, 1980)).toBe(true); // tie after
+    expect(isValidPlacement(timeline, 1, 1990)).toBe(true);
+    expect(isValidPlacement(timeline, 1, 1995)).toBe(true);
+    expect(isValidPlacement(timeline, 2, 1995)).toBe(true);
+    expect(isValidPlacement(timeline, 3, 2020)).toBe(true);
+    expect(isValidPlacement(timeline, 0, 1981)).toBe(false);
+    expect(isValidPlacement(timeline, 1, 1996)).toBe(false);
+    expect(isValidPlacement(timeline, 3, 2009)).toBe(false);
+  });
+});
+
+describe('Hitster game engine flow', () => {
+  it('deals 1 starter card and starting tokens to each player', () => {
+    const tracks = Array.from({ length: 12 }, (_, i) =>
+      makeTrack(`t${i}`, 1970 + i * 3)
+    );
+    const state = createGame(PLAYERS, tracks, SETTINGS);
+
+    expect(state.players).toHaveLength(3);
+    state.players.forEach((p) => {
+      expect(p.timeline).toHaveLength(1);
+      expect(p.tokens).toBe(2);
+    });
+    expect(state.deck).toHaveLength(9);
+    expect(state.turnPhase).toBe('ready');
+  });
+
+  it('awards card to active player on correct placement', () => {
+    const state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1980 + i)),
+      { ...SETTINGS, enableTokens: false }
+    );
+    const listening = drawNextTrack(state);
+    const activeStarterYear = listening.players[0].timeline[0].year;
+    const currentYear = listening.currentTrack!.year;
+    const slot = currentYear <= activeStarterYear ? 0 : 1;
+
+    const revealed = confirmPlacement(listening, slot);
+    expect(revealed.turnPhase).toBe('reveal');
+    expect(revealed.revealOutcome?.activePlayerCorrect).toBe(true);
+    expect(revealed.players[0].timeline).toHaveLength(2);
+  });
+
+  it('handles steal attempts, token deduction, and stealer winning the game', () => {
+    const tracks = [
+      makeTrack('s1', 1990), // p1 starter
+      makeTrack('s2', 1980), // p2 starter
+      makeTrack('s3', 2000), // p3 starter
+      makeTrack('d1', 1975), // drawn card -> should go at slot 0 (< 1990)
+      makeTrack('d2', 2005),
+      makeTrack('d3', 2010),
+      makeTrack('d4', 2015),
+      makeTrack('d5', 2020),
+    ];
+    let state = createGame(PLAYERS, tracks, { ...SETTINGS, targetCards: 2 });
+    // Force deterministic timelines & currentTrack
+    state = {
+      ...state,
+      players: [
+        { ...state.players[0], timeline: [makeTrack('s1', 1990)], tokens: 2 },
+        { ...state.players[1], timeline: [makeTrack('s2', 1980)], tokens: 2 },
+        { ...state.players[2], timeline: [makeTrack('s3', 2000)], tokens: 2 },
+      ],
+      currentTrack: makeTrack('d1', 1975),
+      turnPhase: 'listening',
+    };
+
+    // p1 wrongly guesses slot 1 (after 1990)
+    state = confirmPlacement(state, 1);
+    expect(state.turnPhase).toBe('steal');
+
+    // p2 steals slot 0 (before 1990 -> correct!)
+    state = toggleStealAttempt(state, 'p2', 0);
+    expect(state.stealAttempts).toHaveLength(1);
+
+    // Cannot steal active player's chosen slot
+    const blocked = toggleStealAttempt(state, 'p3', 1);
+    expect(blocked.stealAttempts).toHaveLength(1);
+
+    state = revealAndScore(state);
+    expect(state.turnPhase).toBe('reveal');
+    expect(state.revealOutcome?.activePlayerCorrect).toBe(false);
+    expect(state.revealOutcome?.stealerPlayerId).toBe('p2');
+    expect(state.players[1].tokens).toBe(1); // spent 1 token
+    expect(state.players[1].timeline.map((t) => t.year)).toEqual([1975, 1980]);
+
+    // p2 now has 2 cards === targetCards -> gameover!
+    state = advanceTurn(state);
+    expect(state.turnPhase).toBe('gameover');
+    expect(state.winnerId).toBe('p2');
+  });
+
+  it('enforces bonus token cap at 5 and supports undo toggle', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1980 + i)),
+      SETTINGS
+    );
+    state = {
+      ...state,
+      players: state.players.map((p, i) =>
+        i === 0 ? { ...p, tokens: MAX_TOKENS - 1 } : p
+      ),
+      currentTrack: makeTrack('x', 2020),
+      selectedSlotIndex: 1,
+      turnPhase: 'listening',
+    };
+    state = revealAndScore(state);
+    state = toggleBonusTokenOnReveal(state);
+    expect(state.players[0].tokens).toBe(MAX_TOKENS);
+    expect(state.revealOutcome?.bonusTokenAwarded).toBe(true);
+
+    // Undo toggle
+    state = toggleBonusTokenOnReveal(state);
+    expect(state.players[0].tokens).toBe(MAX_TOKENS - 1);
+    expect(state.revealOutcome?.bonusTokenAwarded).toBe(false);
+  });
+
+  it('supports 1-token skip and 3-token free card purchase', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1970 + i * 2)),
+      { ...SETTINGS, startingTokens: 3, targetCards: 3 }
+    );
+    // Buy free card on ready phase
+    state = buyFreeCardWithTokens(state);
+    expect(state.players[0].tokens).toBe(0);
+    expect(state.players[0].timeline).toHaveLength(2);
+    expect(state.turnPhase).toBe('ready');
+
+    // Give p1 1 token and skip track during listening
+    state = {
+      ...state,
+      players: state.players.map((p, i) => (i === 0 ? { ...p, tokens: 1 } : p)),
+    };
+    state = drawNextTrack(state);
+    const firstId = state.currentTrack!.id;
+    state = skipTrackWithToken(state);
+    expect(state.players[0].tokens).toBe(0);
+    expect(state.currentTrack!.id).not.toBe(firstId);
+    expect(state.discardPile.map((t) => t.id)).toContain(firstId);
+  });
+
+  it('recalculates reveal outcome when year is overridden mid-reveal', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1970 + i)),
+      { ...SETTINGS, enableTokens: false }
+    );
+    state = {
+      ...state,
+      players: [
+        { ...state.players[0], timeline: [makeTrack('s1', 1990)] },
+        state.players[1],
+        state.players[2],
+      ],
+      currentTrack: makeTrack('remaster', 2018), // Spotify says 2018 (remaster)
+      turnPhase: 'listening',
+    };
+    // Player knew the song is from 1985 and placed at slot 0 (< 1990)
+    state = confirmPlacement(state, 0);
+    expect(state.revealOutcome?.activePlayerCorrect).toBe(false);
+    expect(state.discardPile.map((t) => t.id)).toContain('remaster');
+
+    // Player overrides year to 1985
+    state = overrideCurrentTrackYearOnReveal(state, 1985);
+    expect(state.revealOutcome?.activePlayerCorrect).toBe(true);
+    expect(state.players[0].timeline.map((t) => t.year)).toEqual([1985, 1990]);
+    expect(state.discardPile.map((t) => t.id)).not.toContain('remaster');
+  });
+
+  it('reshuffles discard pile when deck is empty', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 8 }, (_, i) => makeTrack(`t${i}`, 1970 + i)),
+      SETTINGS
+    );
+    state = {
+      ...state,
+      deck: [],
+      discardPile: [makeTrack('recycled', 1999)],
+    };
+    const next = drawNextTrack(state);
+    expect(next.currentTrack?.id).toBe('recycled');
+    expect(next.discardPile).toHaveLength(0);
+  });
+
+  it('stores trimmed artist/title guess on confirmPlacement and clears on next turn', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1970 + i)),
+      { ...SETTINGS, enableTokens: false }
+    );
+    state = drawNextTrack(state);
+
+    // Whitespace-only guess normalizes to null
+    const noGuess = confirmPlacement(state, 0, { artist: '   ', title: '' });
+    expect(noGuess.currentGuess).toBeNull();
+
+    // Non-empty guess is trimmed, preserved on reveal, and cleared on advanceTurn
+    const withGuess = confirmPlacement(state, 0, {
+      artist: '  Omega  ',
+      title: '  Gyöngyhajú lány ',
+    });
+    expect(withGuess.turnPhase).toBe('reveal');
+    expect(withGuess.currentGuess).toEqual({
+      artist: 'Omega',
+      title: 'Gyöngyhajú lány',
+    });
+
+    const nextTurn = advanceTurn(withGuess);
+    expect(nextTurn.currentGuess).toBeNull();
+  });
+
+  it('supports up to 10 players and rejects 11 players', () => {
+    expect(MAX_PLAYERS).toBe(10);
+    const tenPlayers: PlayerSetupInput[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `p${i + 1}`,
+      name: `Játékos ${i + 1}`,
+      color: '#FF2E93',
+      emoji: '🦊',
+    }));
+    const tracks = Array.from({ length: 15 }, (_, i) =>
+      makeTrack(`m${i}`, 1970 + i * 2)
+    );
+
+    const game = createGame(tenPlayers, tracks, SETTINGS);
+    expect(game.players).toHaveLength(10);
+    expect(game.deck).toHaveLength(5);
+
+    const elevenPlayers: PlayerSetupInput[] = [
+      ...tenPlayers,
+      { id: 'p11', name: 'Tizenegyedik', color: '#00E5FF', emoji: '🐻' },
+    ];
+    expect(() =>
+      createGame(
+        elevenPlayers,
+        Array.from({ length: 16 }, (_, i) => makeTrack(`x${i}`, 1970 + i)),
+        SETTINGS
+      )
+    ).toThrow(/10/);
+  });
+
+  it('adds late-joining player mid-game with sorted starter cards and preserves current turn', () => {
+    const tracks = Array.from({ length: 15 }, (_, i) =>
+      makeTrack(`t${i}`, 2010 - i * 3)
+    );
+    let state = createGame(PLAYERS, tracks, { ...SETTINGS, targetCards: 5 });
+    state = drawNextTrack(state);
+    const activeIdBefore = state.players[state.currentPlayerIndex].id;
+
+    // 2 starter cards should be dealt and sorted ascending, leaving current turn intact
+    const withLate2 = addPlayerMidGame(
+      state,
+      { id: 'p4', name: 'Későn érkező', color: '#22C55E', emoji: '🐸' },
+      2
+    );
+    expect(withLate2.players).toHaveLength(4);
+    expect(withLate2.players[withLate2.currentPlayerIndex].id).toBe(activeIdBefore);
+    expect(withLate2.turnPhase).toBe('listening');
+
+    const p4 = withLate2.players[3];
+    expect(p4.timeline).toHaveLength(2);
+    expect(p4.timeline[0].year).toBeLessThanOrEqual(p4.timeline[1].year);
+    expect(p4.tokens).toBe(2);
+
+    // 0 starter cards and >targetCards clamping (< targetCards = 4)
+    const withZero = addPlayerMidGame(
+      withLate2,
+      { id: 'p5', name: 'Nullás', color: '#A855F7', emoji: '🦄' },
+      0
+    );
+    expect(withZero.players[4].timeline).toHaveLength(0);
+
+    const withClamped = addPlayerMidGame(
+      withZero,
+      { id: 'p6', name: 'Túl sok', color: '#FFB800', emoji: '🚀' },
+      99
+    );
+    expect(withClamped.players[5].timeline).toHaveLength(4);
+  });
+});
