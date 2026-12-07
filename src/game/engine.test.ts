@@ -6,6 +6,7 @@ import {
   confirmPlacement,
   createGame,
   drawNextTrack,
+  forceSkipTurn,
   isValidPlacement,
   MAX_PLAYERS,
   MAX_TOKENS,
@@ -334,5 +335,24 @@ describe('Hitster game engine flow', () => {
       99
     );
     expect(withClamped.players[5].timeline).toHaveLength(4);
+  });
+
+  it('forceSkipTurn preserves drawn track in discardPile and advances cleanly without changing tokens', () => {
+    const tracks = Array.from({ length: 12 }, (_, i) =>
+      makeTrack(`f${i}`, 1975 + i * 2)
+    );
+    const listening = drawNextTrack(createGame(PLAYERS, tracks, SETTINGS));
+    const drawnId = listening.currentTrack!.id;
+    const p1TimelineBefore = listening.players[0].timeline.length;
+    const p1TokensBefore = listening.players[0].tokens;
+
+    const skipped = forceSkipTurn(listening);
+    expect(skipped.turnPhase).toBe('ready');
+    expect(skipped.roundNumber).toBe(2);
+    expect(skipped.currentPlayerIndex).toBe(1);
+    expect(skipped.currentTrack).toBeNull();
+    expect(skipped.discardPile.map((t) => t.id)).toContain(drawnId);
+    expect(skipped.players[0].timeline).toHaveLength(p1TimelineBefore);
+    expect(skipped.players[0].tokens).toBe(p1TokensBefore);
   });
 });

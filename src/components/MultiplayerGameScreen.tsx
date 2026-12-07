@@ -82,6 +82,7 @@ export function MultiplayerGameScreen({
   const [starterCounts, setStarterCounts] = useState<Record<string, number>>({});
   const [stealRevealUnlocked, setStealRevealUnlocked] = useState(false);
   const [confirmEarlyReveal, setConfirmEarlyReveal] = useState(false);
+  const [confirmHostSkip, setConfirmHostSkip] = useState(false);
 
   const activePlayer = publicState.players[publicState.currentPlayerIndex];
   const myPlayer = publicState.players.find((p) => p.id === myClientId) || null;
@@ -164,6 +165,7 @@ export function MultiplayerGameScreen({
   // Prevent accidental touch-bounce skip when entering steal phase
   useEffect(() => {
     setConfirmEarlyReveal(false);
+    setConfirmHostSkip(false);
     if (publicState.turnPhase !== 'steal') {
       setStealRevealUnlocked(false);
       return;
@@ -176,12 +178,13 @@ export function MultiplayerGameScreen({
   }, [publicState.turnPhase, publicState.roundNumber]);
 
   useEffect(() => {
-    if (!confirmEarlyReveal) return;
+    if (!confirmEarlyReveal && !confirmHostSkip) return;
     const resetTimer = window.setTimeout(() => {
       setConfirmEarlyReveal(false);
+      setConfirmHostSkip(false);
     }, 4000);
     return () => window.clearTimeout(resetTimer);
-  }, [confirmEarlyReveal]);
+  }, [confirmEarlyReveal, confirmHostSkip]);
 
   // Steal readiness calculation
   const eligibleChallengers = publicState.players.filter(
@@ -380,6 +383,128 @@ export function MultiplayerGameScreen({
           </button>
         </div>
       </header>
+
+      {isHost && !isMyTurn && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#1A1230]/90 px-3 py-2 text-xs shadow-sm">
+          <span className="truncate font-bold text-white/75">
+            🛡️ Házigazda • {activePlayer.emoji} {activePlayer.name} köre
+          </span>
+          {publicState.turnPhase === 'ready' && (
+            <button
+              key="host-top-start"
+              type="button"
+              onClick={() => {
+                impactMedium();
+                onAction({
+                  type: 'START_TURN',
+                  clientId: myClientId,
+                  expectedRound: publicState.roundNumber,
+                });
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+              Indítás
+            </button>
+          )}
+          {publicState.turnPhase === 'listening' && (
+            <button
+              key="host-top-skip-listening"
+              type="button"
+              onClick={() => {
+                if (!confirmHostSkip) {
+                  impactLight();
+                  setConfirmHostSkip(true);
+                  return;
+                }
+                impactMedium();
+                setConfirmHostSkip(false);
+                onAction({
+                  type: 'HOST_FORCE_SKIP_TURN',
+                  clientId: myClientId,
+                  expectedRound: publicState.roundNumber,
+                });
+              }}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold active:scale-95 ${
+                confirmHostSkip
+                  ? 'bg-rose-500 text-white'
+                  : 'border border-white/20 bg-white/10 text-white/85'
+              }`}
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+              {confirmHostSkip ? 'Biztosan átugrod?' : 'Kör átugrása'}
+            </button>
+          )}
+          {publicState.turnPhase === 'steal' &&
+            (allChallengersDecided ? (
+              <button
+                key="host-top-reveal-ready"
+                type="button"
+                onClick={() => {
+                  impactMedium();
+                  onAction({
+                    type: 'REVEAL_NOW',
+                    clientId: myClientId,
+                    expectedRound: publicState.roundNumber,
+                  });
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-[11px] font-black text-black active:scale-95"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                Felfedés
+              </button>
+            ) : !stealRevealUnlocked ? (
+              <span className="shrink-0 rounded-xl bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white/55">
+                ⏳ Lopás nyitva ({decidedCount}/{eligibleChallengers.length})
+              </span>
+            ) : (
+              <button
+                key="host-top-reveal-early"
+                type="button"
+                onClick={() => {
+                  if (!confirmHostSkip) {
+                    impactLight();
+                    setConfirmHostSkip(true);
+                    return;
+                  }
+                  impactMedium();
+                  setConfirmHostSkip(false);
+                  onAction({
+                    type: 'REVEAL_NOW',
+                    clientId: myClientId,
+                    expectedRound: publicState.roundNumber,
+                  });
+                }}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold active:scale-95 ${
+                  confirmHostSkip
+                    ? 'bg-amber-400 text-black'
+                    : 'border border-amber-400/40 bg-amber-500/15 text-amber-100'
+                }`}
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                {confirmHostSkip ? 'Biztosan felfeded?' : 'Felfedés előre'}
+              </button>
+            ))}
+          {publicState.turnPhase === 'reveal' && (
+            <button
+              key="host-top-next"
+              type="button"
+              onClick={() => {
+                impactMedium();
+                onAction({
+                  type: 'NEXT_TURN',
+                  clientId: myClientId,
+                  expectedRound: publicState.roundNumber,
+                });
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+              Tovább
+            </button>
+          )}
+        </div>
+      )}
 
       {errorToast && (
         <div className="mb-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-center text-xs font-semibold text-amber-100">
@@ -604,7 +729,7 @@ export function MultiplayerGameScreen({
               />
             </div>
 
-            {canControlTurn ? (
+            {isMyTurn ? (
               <div className="space-y-2.5">
                 {publicState.settings.enableTokens && activePlayer.tokens >= 3 && (
                   <button
@@ -625,13 +750,15 @@ export function MultiplayerGameScreen({
                   type="button"
                   onClick={() => {
                     impactMedium();
-                    onAction({ type: 'START_TURN', clientId: myClientId });
+                    onAction({
+                      type: 'START_TURN',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
                   }}
-                  className={`flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98] ${
-                    isMyTurn ? 'animate-turn-cta-pulse' : 'glow-pink'
-                  }`}
+                  className="animate-turn-cta-pulse flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
                 >
-                  {isMyTurn ? 'Dal indítása 🎵' : `Dal indítása (${activePlayer.name} helyett)`}
+                  Dal indítása 🎵
                 </button>
               </div>
             ) : (
@@ -740,6 +867,13 @@ export function MultiplayerGameScreen({
                     />
                   </div>
                 </div>
+
+                {publicState.settings.enableTokens &&
+                  eligibleChallengers.length === 0 && (
+                    <p className="text-center text-[11px] font-semibold text-white/55">
+                      ℹ️ A többieknek jelenleg 0 🪙 zsetonjuk van — véglegesítés után rögtön felfedés jön.
+                    </p>
+                  )}
 
                 <button
                   key="cta-confirm-placement"
@@ -853,14 +987,18 @@ export function MultiplayerGameScreen({
               </div>
             )}
 
-            {canControlTurn ? (
+            {isMyTurn ? (
               allChallengersDecided ? (
                 <button
                   key="cta-reveal-ready"
                   type="button"
                   onClick={() => {
                     impactMedium();
-                    onAction({ type: 'REVEAL_NOW', clientId: myClientId });
+                    onAction({
+                      type: 'REVEAL_NOW',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
                   }}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1DB954] py-4 text-base font-black text-black shadow-[0_0_28px_rgba(29,185,84,0.45)] transition active:scale-[0.98]"
                 >
@@ -893,7 +1031,11 @@ export function MultiplayerGameScreen({
                   type="button"
                   onClick={() => {
                     impactMedium();
-                    onAction({ type: 'REVEAL_NOW', clientId: myClientId });
+                    onAction({
+                      type: 'REVEAL_NOW',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
                   }}
                   className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-sm font-black text-white shadow-xl transition active:scale-[0.98]"
                 >
@@ -902,7 +1044,7 @@ export function MultiplayerGameScreen({
               )
             ) : (
               <p className="text-center text-xs text-white/55">
-                Várakozás a Házigazdára a felfedéshez...
+                Várakozás, hogy {activePlayer.name} felfedje a kártyát...
               </p>
             )}
           </div>
@@ -1034,13 +1176,17 @@ export function MultiplayerGameScreen({
                 </div>
               )}
 
-              {canControlTurn ? (
+              {isMyTurn ? (
                 <button
                   key="cta-next-turn"
                   type="button"
                   onClick={() => {
                     impactLight();
-                    onAction({ type: 'NEXT_TURN', clientId: myClientId });
+                    onAction({
+                      type: 'NEXT_TURN',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
                   }}
                   className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
                 >
@@ -1053,7 +1199,7 @@ export function MultiplayerGameScreen({
                 </button>
               ) : (
                 <div className="rounded-2xl border border-dashed border-white/15 p-3.5 text-center text-xs text-white/60">
-                  Várakozás a következő kör indítására...
+                  Várakozás, hogy {activePlayer.name} tovább lépjen...
                 </div>
               )}
             </div>

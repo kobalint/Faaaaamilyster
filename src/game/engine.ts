@@ -536,3 +536,30 @@ export function addPlayerMidGame(
     players: [...state.players, newPlayer],
   };
 }
+
+/**
+ * Skips or advances the current turn cleanly for host moderation:
+ * preserves drawn tracks in discardPile during ready/listening/steal,
+ * or delegates to advanceTurn during reveal.
+ */
+export function forceSkipTurn(state: GameState): GameState {
+  if (state.turnPhase === 'gameover') return state;
+  if (state.turnPhase === 'reveal') return advanceTurn(state);
+
+  const discardPile = state.currentTrack
+    ? [...state.discardPile, state.currentTrack]
+    : state.discardPile;
+
+  return {
+    ...state,
+    discardPile,
+    currentPlayerIndex: (state.currentPlayerIndex + 1) % state.players.length,
+    roundNumber: state.roundNumber + 1,
+    currentTrack: null,
+    selectedSlotIndex: null,
+    currentGuess: null,
+    stealAttempts: [],
+    revealOutcome: null,
+    turnPhase: 'ready',
+  };
+}

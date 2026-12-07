@@ -484,6 +484,50 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
     expect(hostPublic?.turnPhase).toBe('reveal');
 
+    // Simultaneous NEXT_TURN from active host/guest: second one with stale expectedRound is ignored
+    const round1 = hostPublic!.roundNumber;
+    host.dispatchLocalAction({
+      type: 'NEXT_TURN',
+      clientId: 'host-1',
+      expectedRound: round1,
+    });
+    expect(hostPublic?.roundNumber).toBe(round1 + 1);
+    expect(hostPublic?.turnPhase).toBe('ready');
+
+    // Stale expectedRound from simultaneous guest tap does NOT advance/alter round 2
+    guest1.sendAction({
+      type: 'START_TURN',
+      clientId: 'guest-1',
+      expectedRound: round1,
+    });
+    expect(hostPublic?.roundNumber).toBe(round1 + 1);
+    expect(hostPublic?.turnPhase).toBe('ready');
+
+    // Host top-bar HOST_FORCE_SKIP_TURN advances stuck guest listening turn cleanly (guest cannot call it)
+    guest1.sendAction({
+      type: 'START_TURN',
+      clientId: 'guest-1',
+      expectedRound: round1 + 1,
+    });
+    await Promise.resolve();
+    expect(hostPublic?.turnPhase).toBe('listening');
+
+    // Non-host guest cannot invoke HOST_FORCE_SKIP_TURN
+    guest1.sendAction({
+      type: 'HOST_FORCE_SKIP_TURN',
+      clientId: 'guest-1',
+      expectedRound: round1 + 1,
+    });
+    expect(hostPublic?.turnPhase).toBe('listening');
+
+    host.dispatchLocalAction({
+      type: 'HOST_FORCE_SKIP_TURN',
+      clientId: 'host-1',
+      expectedRound: round1 + 1,
+    });
+    expect(hostPublic?.roundNumber).toBe(round1 + 2);
+    expect(hostPublic?.turnPhase).toBe('ready');
+
     await guest1.leave();
     await host.closeRoom();
   });

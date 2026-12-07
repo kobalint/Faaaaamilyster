@@ -246,4 +246,57 @@ describe('Active turn visual alert rendering', () => {
     expect(santaStealHtml).toContain('LOPÁS IDŐ!');
     expect(santaStealHtml).toContain('🎅🎁❄️');
   });
+
+  it('gives Host a dedicated top skip bar on a Guest turn and removes bottom phase-advance CTAs', () => {
+    const guestReadyHostHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'ready',
+          currentPlayerIndex: 1, // p2's turn, p1 is Host
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(guestReadyHostHtml).toContain('Házigazda • 🐻 Apa köre');
+    expect(guestReadyHostHtml).toContain('Indítás');
+    expect(guestReadyHostHtml).toContain('Várakozás, hogy Apa elindítsa a dalt...');
+    expect(guestReadyHostHtml).not.toContain('Dal indítása (Apa helyett)');
+    expect(guestReadyHostHtml).not.toContain('Dal indítása 🎵');
+
+    const guestRevealHostHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'reveal',
+          currentPlayerIndex: 1,
+          selectedSlotIndex: 0,
+          revealedTrack: makeTrack('rv1', 1995),
+          revealOutcome: {
+            activePlayerCorrect: true,
+            stealerPlayerId: null,
+            insertedTrack: makeTrack('rv1', 1995),
+            bonusTokenAwarded: false,
+          },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(guestRevealHostHtml).toContain('Házigazda • 🐻 Apa köre');
+    expect(guestRevealHostHtml).toContain('Tovább');
+    expect(guestRevealHostHtml).toContain('Várakozás, hogy Apa tovább lépjen...');
+    expect(guestRevealHostHtml).not.toContain('Következő kör');
+  });
 });

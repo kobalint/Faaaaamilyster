@@ -129,7 +129,7 @@ export type ClientAction =
       color: string;
     }
   | { type: 'REJOIN'; clientId: string }
-  | { type: 'START_TURN'; clientId: string }
+  | { type: 'START_TURN'; clientId: string; expectedRound?: number }
   | { type: 'BUY_FREE_CARD'; clientId: string }
   | { type: 'PLAYBACK_CMD'; clientId: string; command: PlaybackCommand }
   | { type: 'SKIP_TRACK'; clientId: string }
@@ -141,10 +141,11 @@ export type ClientAction =
     }
   | { type: 'TOGGLE_STEAL'; clientId: string; slotIndex: number }
   | { type: 'PASS_STEAL'; clientId: string }
-  | { type: 'REVEAL_NOW'; clientId: string }
+  | { type: 'REVEAL_NOW'; clientId: string; expectedRound?: number }
   | { type: 'TOGGLE_BONUS_TOKEN'; clientId: string }
   | { type: 'OVERRIDE_YEAR'; clientId: string; year: number }
-  | { type: 'NEXT_TURN'; clientId: string }
+  | { type: 'NEXT_TURN'; clientId: string; expectedRound?: number }
+  | { type: 'HOST_FORCE_SKIP_TURN'; clientId: string; expectedRound?: number }
   | {
       type: 'APPROVE_LATE_JOIN';
       clientId: string;

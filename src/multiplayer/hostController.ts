@@ -6,6 +6,7 @@ import {
   confirmPlacement,
   createGame,
   drawNextTrack,
+  forceSkipTurn,
   overrideCurrentTrackYearOnReveal,
   revealAndScore,
   skipTrackWithToken,
@@ -556,6 +557,12 @@ export class HostSessionController {
           );
           return;
         }
+        if (
+          action.expectedRound !== undefined &&
+          action.expectedRound !== this.gameState.roundNumber
+        ) {
+          return;
+        }
         if (this.gameState.turnPhase !== 'ready') return;
         const next = drawNextTrack(this.gameState);
         this.gameState = next;
@@ -676,6 +683,12 @@ export class HostSessionController {
 
       case 'REVEAL_NOW': {
         if (!this.isHostOrActive(action.clientId)) return;
+        if (
+          action.expectedRound !== undefined &&
+          action.expectedRound !== this.gameState.roundNumber
+        ) {
+          return;
+        }
         if (this.gameState.turnPhase !== 'steal') return;
         // Prevent accidental double-tap/ghost-click immediately after confirming placement
         // unless every eligible challenger has already voted.
@@ -719,10 +732,33 @@ export class HostSessionController {
 
       case 'NEXT_TURN': {
         if (!this.isHostOrActive(action.clientId)) return;
+        if (
+          action.expectedRound !== undefined &&
+          action.expectedRound !== this.gameState.roundNumber
+        ) {
+          return;
+        }
         if (this.gameState.turnPhase !== 'reveal') return;
         this.stealPassPlayerIds.clear();
         this.playback = { isPlaying: false, isLoading: false, error: null };
         this.gameState = advanceTurn(this.gameState);
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'HOST_FORCE_SKIP_TURN': {
+        if (action.clientId !== this.hostClientId) return;
+        if (
+          action.expectedRound !== undefined &&
+          action.expectedRound !== this.gameState.roundNumber
+        ) {
+          return;
+        }
+        if (this.gameState.turnPhase === 'gameover') return;
+        this.stopPlaybackQuietly();
+        this.stealPassPlayerIds.clear();
+        this.playback = { isPlaying: false, isLoading: false, error: null };
+        this.gameState = forceSkipTurn(this.gameState);
         this.syncGameOnly();
         return;
       }
