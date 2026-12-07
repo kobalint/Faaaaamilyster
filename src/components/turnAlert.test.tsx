@@ -4,6 +4,7 @@ import type { PublicGameState } from '../multiplayer/protocol';
 import type { GameState, Track } from '../types/game';
 import { GameScreen } from './GameScreen';
 import { MultiplayerGameScreen } from './MultiplayerGameScreen';
+import { TargetCardsPicker } from './TargetCardsPicker';
 
 function makeTrack(id: string, year: number): Track {
   return {
@@ -298,5 +299,24 @@ describe('Active turn visual alert rendering', () => {
     expect(guestRevealHostHtml).toContain('Tovább');
     expect(guestRevealHostHtml).toContain('Várakozás, hogy Apa tovább lépjen...');
     expect(guestRevealHostHtml).not.toContain('Következő kör');
+  });
+
+  it('renders TargetCardsPicker presets beside custom pencil button below 12', () => {
+    const presetHtml = renderToStaticMarkup(
+      <TargetCardsPicker value={10} onChange={() => undefined} variant="lobby" />
+    );
+    expect(presetHtml).toContain('7 kártya');
+    expect(presetHtml).toContain('10 kártya');
+    expect(presetHtml).toContain('12 kártya');
+    expect(presetHtml).toContain('Egyedi cél kártyaszám');
+
+    const customHtml = renderToStaticMarkup(
+      <TargetCardsPicker value={5} onChange={() => undefined} variant="setup" />
+    );
+    expect(customHtml).toContain('7 (Gyors)');
+    expect(customHtml).toContain('12 (Hosszú)');
+    expect(customHtml).toContain('Egyedi cél kártyaszám');
+    expect(customHtml).toContain('<span>5</span>');
+    expect(customHtml).toContain('border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]');
   });
 });

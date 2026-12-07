@@ -46,6 +46,7 @@ import {
   saveSharedPlaylistId,
   setYearOverride,
 } from '../services/storage';
+import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
 
 const EMOJI_CHOICES = ['🦊', '🐻', '🚀', '🐸', '🦄', '🦁', '🌸', '🐬', '🎸', '🎧', '👑', '🔥'];
@@ -666,23 +667,12 @@ function HostLobbyView({
         {/* Rules */}
         <section className="space-y-3 rounded-3xl border border-white/10 bg-[#1A1230] p-4">
           <div>
-            <p className="text-xs font-semibold text-white/65">Győzelmi cél</p>
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              {[7, 10, 12].map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  onClick={() => setTargetCards(count)}
-                  className={`rounded-xl border py-2 text-xs font-extrabold ${
-                    targetCards === count
-                      ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
-                      : 'border-white/10 bg-white/5 text-white/70'
-                  }`}
-                >
-                  {count} kártya
-                </button>
-              ))}
-            </div>
+            <p className="mb-2 text-xs font-semibold text-white/65">Győzelmi cél</p>
+            <TargetCardsPicker
+              value={targetCards}
+              onChange={setTargetCards}
+              variant="lobby"
+            />
           </div>
 
           <div className="flex items-center justify-between">

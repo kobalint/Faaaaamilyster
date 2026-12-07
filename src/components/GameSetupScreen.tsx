@@ -36,6 +36,7 @@ import {
   saveSharedPlaylistId,
   setYearOverride,
 } from '../services/storage';
+import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
 
 const PLAYER_PRESETS = [
@@ -545,29 +546,14 @@ export function GameSetupScreen({
           {mode === 'board' && (
             <>
               <div>
-                <p className="text-xs font-semibold text-white/65">
+                <p className="mb-2 text-xs font-semibold text-white/65">
                   Győzelmi cél (összegyűjtendő kártyák)
                 </p>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {[
-                    { count: 7, label: '7 (Gyors)' },
-                    { count: 10, label: '10 (Normál)' },
-                    { count: 12, label: '12 (Hosszú)' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.count}
-                      type="button"
-                      onClick={() => setTargetCards(opt.count)}
-                      className={`rounded-xl border py-2 text-xs font-extrabold transition ${
-                        targetCards === opt.count
-                          ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
-                          : 'border-white/10 bg-white/5 text-white/70'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                <TargetCardsPicker
+                  value={targetCards}
+                  onChange={setTargetCards}
+                  variant="setup"
+                />
               </div>
 
               <div className="flex items-center justify-between">
