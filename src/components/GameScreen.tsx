@@ -32,13 +32,14 @@ import {
   seekPlayback,
 } from '../services/spotifyPlayer';
 import { getAppPrefs, setYearOverride, updateAppPrefs } from '../services/storage';
-import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
+import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
   playCardFlip,
   playStealAlert,
   playSuccessChime,
   playVictoryFanfare,
   playWrongBuzz,
+  playYourTurnAlert,
   startDemoSynthGroove,
   stopDemoSynthGroove,
 } from '../utils/soundEffects';
@@ -217,6 +218,9 @@ export function GameScreen({
     onChangeState(next);
     if (next.turnPhase === 'gameover') {
       playVictoryFanfare();
+    } else if (next.turnPhase === 'ready') {
+      vibrateYourTurn();
+      playYourTurnAlert();
     }
   };
 
@@ -274,6 +278,9 @@ export function GameScreen({
     onChangeState(next);
     if (next.turnPhase === 'gameover') {
       playVictoryFanfare();
+    } else if (next.turnPhase === 'ready') {
+      vibrateYourTurn();
+      playYourTurnAlert();
     }
   };
 
@@ -369,7 +376,7 @@ export function GameScreen({
   }
 
   return (
-    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col overflow-x-hidden px-4 py-3">
       {/* Top HUD */}
       <header className="flex items-center justify-between gap-2 pb-3">
         <button
@@ -424,34 +431,50 @@ export function GameScreen({
       {/* Main phase body */}
       <main className="flex flex-1 flex-col justify-between gap-4 pb-2">
         {gameState.turnPhase === 'ready' && (
-          <div className="flex flex-1 flex-col justify-between py-2">
+          <div
+            key={`single-turn-${gameState.roundNumber}-${activePlayer.id}`}
+            className="animate-turn-screen-slide-in flex flex-1 flex-col justify-between py-2"
+          >
             <div
-              className="rounded-3xl border p-6 text-center shadow-2xl"
+              className="overflow-hidden rounded-3xl border text-center shadow-2xl"
               style={{
-                borderColor: `${activePlayer.color}66`,
-                background: `linear-gradient(155deg, ${activePlayer.color}22, #1A1230 70%)`,
+                borderColor: `${activePlayer.color}88`,
+                background: `linear-gradient(155deg, ${activePlayer.color}2A, #1A1230 70%)`,
+                boxShadow: `0 0 32px ${activePlayer.color}40`,
               }}
             >
-              <p className="text-xs font-extrabold uppercase tracking-widest text-white/60">
-                {gameState.roundNumber}. kör
-              </p>
-              <div className="my-4 text-6xl">{activePlayer.emoji}</div>
-              <h2 className="text-2xl font-black text-white">
-                {activePlayer.name} következik!
-              </h2>
-              <p className="mt-1 text-xs text-white/65">
-                Add át neki a telefont, majd indítsátok a következő dalt.
-              </p>
+              <div
+                className="px-4 py-1.5 text-[11px] font-black uppercase tracking-widest text-[#0E0A1A]"
+                style={{
+                  background: `linear-gradient(90deg, ${activePlayer.color}, #FFB800)`,
+                }}
+              >
+                Következő játékos • Add át a telefont!
+              </div>
+              <div className="p-6">
+                <p className="text-xs font-extrabold uppercase tracking-widest text-white/60">
+                  {gameState.roundNumber}. kör
+                </p>
+                <div className="animate-turn-avatar-hop my-4 text-6xl">
+                  {activePlayer.emoji}
+                </div>
+                <h2 className="text-2xl font-black text-white">
+                  {activePlayer.name} következik!
+                </h2>
+                <p className="mt-1 text-xs text-white/65">
+                  Add át neki a telefont, majd indítsátok a következő dalt.
+                </p>
 
-              <div className="mt-5 flex justify-center gap-3 text-xs font-bold">
-                <span className="rounded-full bg-white/10 px-3 py-1.5 text-white">
-                  🃏 {activePlayer.timeline.length} / {gameState.settings.targetCards} kártya
-                </span>
-                {gameState.settings.enableTokens && (
-                  <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
-                    🪙 {activePlayer.tokens} zseton
+                <div className="mt-5 flex justify-center gap-3 text-xs font-bold">
+                  <span className="rounded-full bg-white/10 px-3 py-1.5 text-white">
+                    🃏 {activePlayer.timeline.length} / {gameState.settings.targetCards} kártya
                   </span>
-                )}
+                  {gameState.settings.enableTokens && (
+                    <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
+                      🪙 {activePlayer.tokens} zseton
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -481,7 +504,7 @@ export function GameScreen({
               <button
                 type="button"
                 onClick={handleDrawAndPlay}
-                className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+                className="animate-turn-cta-pulse flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
               >
                 Dal indítása 🎵
               </button>

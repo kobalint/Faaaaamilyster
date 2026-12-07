@@ -1,0 +1,183 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { PublicGameState } from '../multiplayer/protocol';
+import type { GameState, Track } from '../types/game';
+import { GameScreen } from './GameScreen';
+import { MultiplayerGameScreen } from './MultiplayerGameScreen';
+
+function makeTrack(id: string, year: number): Track {
+  return {
+    id,
+    uri: `spotify:track:${id}`,
+    title: `Song ${id}`,
+    artists: `Artist ${id}`,
+    albumName: `Album ${id}`,
+    releaseDate: String(year),
+    year,
+    originalYear: year,
+    durationMs: 180000,
+    isDemo: true,
+  };
+}
+
+function makePublicState(overrides: Partial<PublicGameState> = {}): PublicGameState {
+  return {
+    id: 'mp-1',
+    roomCode: 'T3ST',
+    hostClientId: 'p1',
+    settings: {
+      targetCards: 10,
+      enableTokens: true,
+      startingTokens: 2,
+      startAtMiddle: false,
+      playlistIds: ['pl1'],
+      playlistNames: ['Teszt'],
+      isDemoMode: false,
+    },
+    players: [
+      {
+        id: 'p1',
+        name: 'Anya',
+        color: '#FF2E93',
+        emoji: '🦊',
+        timeline: [makeTrack('t1', 1990)],
+        tokens: 2,
+        connected: true,
+      },
+      {
+        id: 'p2',
+        name: 'Apa',
+        color: '#00E5FF',
+        emoji: '🐻',
+        timeline: [makeTrack('t2', 2001)],
+        tokens: 2,
+        connected: true,
+      },
+    ],
+    currentPlayerIndex: 0,
+    deckCount: 10,
+    discardCount: 0,
+    turnPhase: 'ready',
+    selectedSlotIndex: null,
+    hasSubmittedGuess: false,
+    currentGuess: null,
+    stealAttempts: [],
+    stealPassPlayerIds: [],
+    revealedTrack: null,
+    revealOutcome: null,
+    winnerId: null,
+    roundNumber: 1,
+    playback: { isPlaying: false, isLoading: false, error: null },
+    pendingJoinRequests: [],
+    ...overrides,
+  };
+}
+
+describe('Active turn visual alert rendering', () => {
+  it('renders flash, neon loop border, marquee ribbon, and pulsing CTA only on the active player ready screen', () => {
+    const myTurnHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({ turnPhase: 'ready', currentPlayerIndex: 0 })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(myTurnHtml).toContain('animate-turn-screen-flash');
+    expect(myTurnHtml).toContain('animate-turn-border-loop');
+    expect(myTurnHtml).toContain('animate-turn-marquee');
+    expect(myTurnHtml).toContain('animate-turn-avatar-hop');
+    expect(myTurnHtml).toContain('animate-turn-cta-pulse');
+    expect(myTurnHtml).toContain('TE JÖSSZ! 🎵');
+    expect(myTurnHtml).toContain('pointer-events-none');
+
+    // Other phone waiting calmly: zero flash/loop/marquee
+    const waitingHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={false}
+        myClientId="p2"
+        publicState={makePublicState({ turnPhase: 'ready', currentPlayerIndex: 0 })}
+        connectionStatus="connected"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(waitingHtml).not.toContain('animate-turn-screen-flash');
+    expect(waitingHtml).not.toContain('animate-turn-border-loop');
+    expect(waitingHtml).not.toContain('animate-turn-marquee');
+    expect(waitingHtml).not.toContain('animate-turn-cta-pulse');
+    expect(waitingHtml).toContain('Anya következik');
+  });
+
+  it('stops intense flash/border loop once playback starts in listening phase', () => {
+    const listeningHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({ turnPhase: 'listening', currentPlayerIndex: 0 })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(listeningHtml).not.toContain('animate-turn-screen-flash');
+    expect(listeningHtml).not.toContain('animate-turn-border-loop');
+    expect(listeningHtml).not.toContain('animate-turn-marquee');
+    expect(listeningHtml).toContain('Te következel — válassz helyet az idővonalon!');
+  });
+
+  it('renders single-phone side slide-in screen transition in GameScreen ready phase', () => {
+    const singleState: GameState = {
+      id: 'g1',
+      settings: {
+        targetCards: 10,
+        enableTokens: true,
+        startingTokens: 2,
+        startAtMiddle: false,
+        playlistIds: ['pl1'],
+        playlistNames: ['Teszt'],
+        isDemoMode: true,
+      },
+      players: [
+        { id: 'p1', name: 'Anya', color: '#FF2E93', emoji: '🦊', timeline: [makeTrack('t1', 1990)], tokens: 2 },
+        { id: 'p2', name: 'Apa', color: '#00E5FF', emoji: '🐻', timeline: [makeTrack('t2', 2001)], tokens: 2 },
+      ],
+      currentPlayerIndex: 1,
+      deck: [makeTrack('t3', 1985)],
+      discardPile: [],
+      currentTrack: null,
+      selectedSlotIndex: null,
+      currentGuess: null,
+      stealAttempts: [],
+      revealOutcome: null,
+      turnPhase: 'ready',
+      winnerId: null,
+      roundNumber: 2,
+    };
+
+    const singleHtml = renderToStaticMarkup(
+      <GameScreen
+        gameState={singleState}
+        onChangeState={() => undefined}
+        onExitToHome={() => undefined}
+        onPlayAgainSameSetup={() => undefined}
+      />
+    );
+
+    expect(singleHtml).toContain('animate-turn-screen-slide-in');
+    expect(singleHtml).toContain('Következő játékos • Add át a telefont!');
+    expect(singleHtml).toContain('Apa következik!');
+    expect(singleHtml).toContain('animate-turn-cta-pulse');
+  });
+});

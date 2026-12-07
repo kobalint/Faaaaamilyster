@@ -36,3 +36,27 @@ export async function notifyError(): Promise<void> {
     // Ignore on unsupported devices
   }
 }
+
+/**
+ * Triggers a clear double vibration burst when the current player's turn begins.
+ */
+export async function vibrateYourTurn(): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Haptics.vibrate({ duration: 180 });
+      await new Promise((resolve) => window.setTimeout(resolve, 120));
+      await Haptics.vibrate({ duration: 240 });
+    } catch {
+      // Ignore on unsupported devices
+    }
+    return;
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate([150, 90, 220]);
+    } catch {
+      // Ignore on browsers that block vibrate without user activation
+    }
+  }
+}

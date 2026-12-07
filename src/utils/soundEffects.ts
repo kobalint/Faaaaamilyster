@@ -78,6 +78,22 @@ export function playVictoryFanfare(): void {
   });
 }
 
+/**
+ * Short bright rising chime when it becomes the active player's turn.
+ */
+export function playYourTurnAlert(): void {
+  const notes = [587.33, 739.99, 880.0, 1174.66];
+  notes.forEach((n, idx) => {
+    playTone(
+      n,
+      idx === notes.length - 1 ? 0.28 : 0.1,
+      idx === notes.length - 1 ? 'sine' : 'triangle',
+      0.13,
+      idx * 0.065
+    );
+  });
+}
+
 // Gentle synth groove loop for Demo Mode so players hear something fun even without Spotify
 export function startDemoSynthGroove(seedNumber: number): void {
   stopDemoSynthGroove();

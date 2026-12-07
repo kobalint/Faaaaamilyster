@@ -22,18 +22,20 @@ import {
 import { MAX_TOKENS } from '../game/engine';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
 import type { ClientAction, PublicGameState } from '../multiplayer/protocol';
-import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
+import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
   playCardFlip,
   playStealAlert,
   playSuccessChime,
   playVictoryFanfare,
   playWrongBuzz,
+  playYourTurnAlert,
 } from '../utils/soundEffects';
 import { Confetti } from './Confetti';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { Timeline } from './Timeline';
+import { TurnMarqueeRibbon, TurnSpotlightOverlay } from './TurnSpotlightOverlay';
 import { VinylPlayer } from './VinylPlayer';
 
 interface MultiplayerGameScreenProps {
@@ -89,6 +91,25 @@ export function MultiplayerGameScreen({
 
   const prevPhaseRef = useRef(publicState.turnPhase);
   const prevRoundRef = useRef(publicState.roundNumber);
+  const lastTurnAlertKeyRef = useRef<string | null>(null);
+  const currentTurnKey = `${publicState.roundNumber}-${activePlayer?.id ?? ''}`;
+
+  // Sound + haptic burst once per incoming turn when it is this device's turn
+  useEffect(() => {
+    if (publicState.turnPhase === 'gameover') {
+      lastTurnAlertKeyRef.current = null;
+      return;
+    }
+    if (
+      isMyTurn &&
+      publicState.turnPhase === 'ready' &&
+      lastTurnAlertKeyRef.current !== currentTurnKey
+    ) {
+      lastTurnAlertKeyRef.current = currentTurnKey;
+      vibrateYourTurn();
+      playYourTurnAlert();
+    }
+  }, [isMyTurn, publicState.turnPhase, currentTurnKey]);
 
   // Reset local pending slot on turn/phase change and trigger synced SFX & haptics
   useEffect(() => {
@@ -227,7 +248,18 @@ export function MultiplayerGameScreen({
   }
 
   return (
-    <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+    <div className="pt-safe pb-safe relative mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+      <TurnSpotlightOverlay
+        active={
+          isMyTurn &&
+          (publicState.turnPhase === 'ready' ||
+            publicState.turnPhase === 'listening')
+        }
+        flashTriggerKey={currentTurnKey}
+        accentColor={activePlayer.color}
+        intensity={publicState.turnPhase === 'ready' ? 'full' : 'subtle'}
+      />
+
       {/* Top HUD */}
       <header className="flex items-center justify-between gap-2 pb-2">
         <button
@@ -457,34 +489,49 @@ export function MultiplayerGameScreen({
         {publicState.turnPhase === 'ready' && (
           <div className="flex flex-1 flex-col justify-between py-1">
             <div
-              className="rounded-3xl border p-5 text-center shadow-2xl"
+              className={`overflow-hidden rounded-3xl border text-center shadow-2xl ${
+                isMyTurn ? 'ring-2 ring-[#FFB800]/75' : ''
+              }`}
               style={{
-                borderColor: `${activePlayer.color}66`,
-                background: `linear-gradient(155deg, ${activePlayer.color}22, #1A1230 70%)`,
+                borderColor: isMyTurn ? '#FFB800' : `${activePlayer.color}66`,
+                background: isMyTurn
+                  ? `linear-gradient(155deg, ${activePlayer.color}38, #1A1230 72%)`
+                  : `linear-gradient(155deg, ${activePlayer.color}22, #1A1230 70%)`,
+                boxShadow: isMyTurn
+                  ? `0 0 36px ${activePlayer.color}55`
+                  : undefined,
               }}
             >
-              <p className="text-xs font-extrabold uppercase tracking-widest text-white/60">
-                {publicState.roundNumber}. kör
-              </p>
-              <div className="my-3 text-6xl">{activePlayer.emoji}</div>
-              <h2 className="text-2xl font-black text-white">
-                {isMyTurn ? 'Te következel! 🎵' : `${activePlayer.name} következik`}
-              </h2>
-              <p className="mt-1 text-xs text-white/65">
-                {isMyTurn
-                  ? 'Indítsd el a dalt, hallgasd meg, és szúrd be a saját idővonaladra!'
-                  : 'Figyeljetek a zenére, hamarosan akár lophatsz is!'}
-              </p>
+              {isMyTurn && <TurnMarqueeRibbon />}
 
-              <div className="mt-4 flex justify-center gap-3 text-xs font-bold">
-                <span className="rounded-full bg-white/10 px-3 py-1.5 text-white">
-                  🃏 {activePlayer.timeline.length} / {publicState.settings.targetCards} kártya
-                </span>
-                {publicState.settings.enableTokens && (
-                  <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
-                    🪙 {activePlayer.tokens} zseton
+              <div className={isMyTurn ? 'px-5 pb-5 pt-4' : 'p-5'}>
+                <p className="text-xs font-extrabold uppercase tracking-widest text-white/60">
+                  {publicState.roundNumber}. kör
+                </p>
+                <div
+                  className={`my-3 text-6xl ${isMyTurn ? 'animate-turn-avatar-hop' : ''}`}
+                >
+                  {activePlayer.emoji}
+                </div>
+                <h2 className="text-2xl font-black text-white">
+                  {isMyTurn ? 'TE JÖSSZ! 🎵' : `${activePlayer.name} következik`}
+                </h2>
+                <p className="mt-1 text-xs text-white/65">
+                  {isMyTurn
+                    ? 'Indítsd el a dalt, hallgasd meg, és szúrd be a saját idővonaladra!'
+                    : 'Figyeljetek a zenére, hamarosan akár lophatsz is!'}
+                </p>
+
+                <div className="mt-4 flex justify-center gap-3 text-xs font-bold">
+                  <span className="rounded-full bg-white/10 px-3 py-1.5 text-white">
+                    🃏 {activePlayer.timeline.length} / {publicState.settings.targetCards} kártya
                   </span>
-                )}
+                  {publicState.settings.enableTokens && (
+                    <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
+                      🪙 {activePlayer.tokens} zseton
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -527,7 +574,9 @@ export function MultiplayerGameScreen({
                     impactMedium();
                     onAction({ type: 'START_TURN', clientId: myClientId });
                   }}
-                  className="glow-pink flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+                  className={`flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-base font-black text-white shadow-xl active:scale-[0.98] ${
+                    isMyTurn ? 'animate-turn-cta-pulse' : 'glow-pink'
+                  }`}
                 >
                   {isMyTurn ? 'Dal indítása 🎵' : `Dal indítása (${activePlayer.name} helyett)`}
                 </button>
@@ -542,6 +591,11 @@ export function MultiplayerGameScreen({
 
         {publicState.turnPhase === 'listening' && (
           <div className="flex flex-1 flex-col justify-between gap-3">
+            {isMyTurn && (
+              <div className="rounded-full border border-[#1DB954]/40 bg-[#1DB954]/10 px-3 py-1 text-center text-[11px] font-extrabold text-[#1DB954]">
+                Te következel — válassz helyet az idővonalon!
+              </div>
+            )}
             <div className={canControlTurn ? '' : 'pointer-events-none opacity-90'}>
               <VinylPlayer
                 isPlaying={publicState.playback.isPlaying}
