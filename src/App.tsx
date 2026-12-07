@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import type {
+  AppThemeId,
   GameSettings,
   GameState,
   PlayerSetupInput,
@@ -9,6 +10,7 @@ import type {
   SpotifyUser,
   Track,
 } from './types/game';
+import { getThemeMeta, normalizeThemeId, resolveStealBannerText } from './theme/themes';
 import { createGame } from './game/engine';
 import {
   GuestSessionController,
@@ -59,7 +61,9 @@ import { GameSetupScreen } from './components/GameSetupScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { MultiplayerGameScreen } from './components/MultiplayerGameScreen';
 import { MultiplayerLobbyScreen } from './components/MultiplayerLobbyScreen';
+import { SettingsModal } from './components/SettingsModal';
 import { SpotifySetupModal } from './components/SpotifySetupModal';
+import { ThemeBackdrop } from './components/ThemeBackdrop';
 
 type ViewState =
   | { name: 'home' }
@@ -86,10 +90,10 @@ export function App() {
     settings: GameSettings;
   } | null>(null);
 
-  const [sfxMuted, setSfxMuted] = useState(() => getAppPrefs().sfxMuted);
-  const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
-    () => getAppPrefs().preferredDeviceId
-  );
+  const [appPrefs, setAppPrefs] = useState(() => getAppPrefs());
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const sfxMuted = appPrefs.sfxMuted;
+  const preferredDeviceId = appPrefs.preferredDeviceId;
   const [showMpDevicePicker, setShowMpDevicePicker] = useState(false);
 
   // Multiplayer state
@@ -106,6 +110,9 @@ export function App() {
     playlistIds: [],
     playlistNames: [],
     isDemoMode: false,
+    theme: appPrefs.theme,
+    allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
+    stealBannerText: resolveStealBannerText(appPrefs.stealBannerText),
   });
   const preferredDeviceRef = useRef(preferredDeviceId);
   preferredDeviceRef.current = preferredDeviceId;
@@ -324,8 +331,34 @@ export function App() {
 
   const handleToggleSfx = () => {
     const next = updateAppPrefs({ sfxMuted: !sfxMuted });
-    setSfxMuted(next.sfxMuted);
+    setAppPrefs(next);
   };
+
+  const roomPrefs = {
+    theme: appPrefs.theme,
+    allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
+    stealBannerText: appPrefs.stealBannerText,
+  };
+
+  const isGuestInRoom =
+    view.name === 'mp-guest-lobby' ||
+    (view.name === 'mp-game' && view.role === 'guest') ||
+    Boolean((mpPublicState || mpLobby) && savedRoomSession?.role === 'guest');
+  const roomSettingsForTheme = mpPublicState?.settings ?? mpLobby?.settings;
+  const effectiveTheme: AppThemeId =
+    isGuestInRoom && roomSettingsForTheme?.theme
+      ? roomSettingsForTheme.allowGuestCustomTheme
+        ? appPrefs.theme
+        : normalizeThemeId(roomSettingsForTheme.theme)
+      : appPrefs.theme;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', getThemeMeta(effectiveTheme).themeColorHex);
+    }
+  }, [effectiveTheme]);
 
   const updateGameState = (next: GameState) => {
     setActiveGame(next);
@@ -335,6 +368,33 @@ export function App() {
     } else {
       saveGameState(next);
       setSavedGame(next);
+    }
+  };
+
+  const handleUpdateRoomPrefs = (
+    patch: Partial<{
+      theme: AppThemeId;
+      allowGuestCustomTheme: boolean;
+      stealBannerText: string;
+    }>
+  ) => {
+    const next = updateAppPrefs(patch);
+    setAppPrefs(next);
+    const normalizedPatch = {
+      ...patch,
+      ...(patch.stealBannerText !== undefined
+        ? { stealBannerText: resolveStealBannerText(patch.stealBannerText) }
+        : {}),
+    };
+    hostControllerRef.current?.updateRoomPreferences(normalizedPatch);
+    if (activeGame) {
+      updateGameState({
+        ...activeGame,
+        settings: {
+          ...activeGame.settings,
+          ...normalizedPatch,
+        },
+      });
     }
   };
 
@@ -373,6 +433,9 @@ export function App() {
             playlistIds: [],
             playlistNames: [],
             isDemoMode: false,
+            theme: appPrefs.theme,
+            allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
+            stealBannerText: resolveStealBannerText(appPrefs.stealBannerText),
           };
       mpSettingsRef.current = initialSettings;
 
@@ -569,8 +632,8 @@ export function App() {
   };
 
   const handleSelectMpDevice = (device: SpotifyDevice) => {
-    setPreferredDeviceId(device.id);
-    updateAppPrefs({ preferredDeviceId: device.id });
+    const next = updateAppPrefs({ preferredDeviceId: device.id });
+    setAppPrefs(next);
     if (mpPublicState?.turnPhase === 'listening') {
       hostControllerRef.current?.dispatchLocalAction({
         type: 'PLAYBACK_CMD',
@@ -581,7 +644,9 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0E0A1A] text-white">
+    <div className="relative min-h-screen bg-[#0E0A1A] text-white">
+      <ThemeBackdrop themeId={effectiveTheme} />
+      <div className="relative z-10">
       {view.name === 'home' && (
         <HomeScreen
           spotifyUser={spotifyUser}
@@ -602,6 +667,7 @@ export function App() {
           sfxMuted={sfxMuted}
           onToggleSfx={handleToggleSfx}
           onOpenSpotifyModal={() => setShowSpotifyModal(true)}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onResumeGame={() => {
             if (!savedGame) return;
             setActiveGame(savedGame);
@@ -627,8 +693,10 @@ export function App() {
         <GameSetupScreen
           mode={view.mode}
           spotifyUser={spotifyUser}
+          roomPrefs={roomPrefs}
           onBack={() => setView({ name: 'home' })}
           onOpenSpotifyModal={() => setShowSpotifyModal(true)}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onStartBoardGame={handleStartBoardGame}
           onStartDjMode={(tracks, settings) =>
             setView({ name: 'dj', tracks, settings })
@@ -639,7 +707,9 @@ export function App() {
       {view.name === 'game' && activeGame && (
         <GameScreen
           gameState={activeGame}
+          effectiveTheme={effectiveTheme}
           onChangeState={updateGameState}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onExitToHome={() => setView({ name: 'home' })}
           onPlayAgainSameSetup={handlePlayAgainSameSetup}
         />
@@ -660,11 +730,14 @@ export function App() {
           myClientId={myClientId}
           lobby={mpLobby}
           spotifyUser={spotifyUser}
+          roomPrefs={roomPrefs}
           onMinimizeToHome={() => setView({ name: 'home' })}
           onCloseRoom={() => {
             teardownMultiplayer().then(() => setView({ name: 'home' }));
           }}
           onOpenSpotifyModal={() => setShowSpotifyModal(true)}
+          onOpenSettings={() => setShowSettingsModal(true)}
+          onUpdateRoomPrefs={handleUpdateRoomPrefs}
           onUpdateHostProfile={(patch) => {
             const next = { ...mpProfile, ...patch };
             setMpProfile(next);
@@ -701,6 +774,7 @@ export function App() {
           onLeaveRoom={() => {
             teardownMultiplayer().then(() => setView({ name: 'home' }));
           }}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onJoinRoom={handleGuestJoinRoom}
           onUpdateGuestProfile={(patch) => {
             const next = { ...mpProfile, ...patch };
@@ -726,6 +800,7 @@ export function App() {
                 ? 'connecting'
                 : mpGuestStatus
           }
+          effectiveTheme={effectiveTheme}
           errorToast={mpErrorToast}
           onAction={(action) => {
             if (view.role === 'host') {
@@ -737,6 +812,7 @@ export function App() {
           onOpenDevicePicker={
             view.role === 'host' ? () => setShowMpDevicePicker(true) : undefined
           }
+          onOpenSettings={() => setShowSettingsModal(true)}
           onReconnect={
             view.role === 'guest'
               ? () => guestControllerRef.current?.reconnect()
@@ -771,6 +847,34 @@ export function App() {
         onSelectDevice={handleSelectMpDevice}
         onClose={() => setShowMpDevicePicker(false)}
       />
+
+      <SettingsModal
+        isOpen={showSettingsModal}
+        localTheme={appPrefs.theme}
+        effectiveTheme={effectiveTheme}
+        allowGuestCustomTheme={appPrefs.allowGuestCustomTheme}
+        stealBannerText={appPrefs.stealBannerText}
+        sfxMuted={sfxMuted}
+        isGuestInRoom={isGuestInRoom}
+        roomHostThemeId={
+          roomSettingsForTheme?.theme
+            ? normalizeThemeId(roomSettingsForTheme.theme)
+            : undefined
+        }
+        roomAllowsGuestTheme={Boolean(
+          roomSettingsForTheme?.allowGuestCustomTheme
+        )}
+        onSelectTheme={(theme) => handleUpdateRoomPrefs({ theme })}
+        onToggleAllowGuestTheme={(allow) =>
+          handleUpdateRoomPrefs({ allowGuestCustomTheme: allow })
+        }
+        onChangeStealBannerText={(text) =>
+          handleUpdateRoomPrefs({ stealBannerText: text })
+        }
+        onToggleSfx={handleToggleSfx}
+        onClose={() => setShowSettingsModal(false)}
+      />
+      </div>
     </div>
   );
 }

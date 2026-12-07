@@ -180,4 +180,70 @@ describe('Active turn visual alert rendering', () => {
     expect(singleHtml).toContain('Apa következik!');
     expect(singleHtml).toContain('animate-turn-cta-pulse');
   });
+
+  it('renders custom steal pop-in banner text & theme emojis and locks early reveal initially in steal phase', () => {
+    const grinchStealHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        effectiveTheme="grinch"
+        publicState={makePublicState({
+          turnPhase: 'steal',
+          currentPlayerIndex: 0,
+          selectedSlotIndex: 0,
+          settings: {
+            targetCards: 10,
+            enableTokens: true,
+            startingTokens: 2,
+            startAtMiddle: false,
+            playlistIds: ['pl1'],
+            playlistNames: ['Teszt'],
+            isDemoMode: false,
+            stealBannerText: 'CSÓRÁS TIME!',
+          },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(grinchStealHtml).toContain('animate-steal-pop-in');
+    expect(grinchStealHtml).toContain('CSÓRÁS TIME!');
+    expect(grinchStealHtml).toContain('💚😈🎄');
+    expect(grinchStealHtml).toContain('disabled=""');
+    expect(grinchStealHtml).toContain('Lopási kör nyitva');
+
+    const santaStealHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={false}
+        myClientId="p2"
+        effectiveTheme="santa"
+        publicState={makePublicState({
+          turnPhase: 'steal',
+          currentPlayerIndex: 0,
+          selectedSlotIndex: 0,
+          settings: {
+            targetCards: 10,
+            enableTokens: true,
+            startingTokens: 2,
+            startAtMiddle: false,
+            playlistIds: ['pl1'],
+            playlistNames: ['Teszt'],
+            isDemoMode: false,
+          },
+        })}
+        connectionStatus="connected"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+
+    expect(santaStealHtml).toContain('LOPÁS IDŐ!');
+    expect(santaStealHtml).toContain('🎅🎁❄️');
+  });
 });

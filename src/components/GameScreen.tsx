@@ -5,13 +5,15 @@ import {
   Edit3,
   Home,
   RotateCcw,
+  Settings,
   SkipForward,
   Smartphone,
   Sparkles,
   Trophy,
   Zap,
 } from 'lucide-react';
-import type { GameState, SpotifyDevice } from '../types/game';
+import type { AppThemeId, GameState, SpotifyDevice } from '../types/game';
+import { resolveStealBannerText } from '../theme/themes';
 import {
   advanceTurn,
   buyFreeCardWithTokens,
@@ -48,18 +50,23 @@ import { DevicePicker } from './DevicePicker';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { Timeline } from './Timeline';
+import { StealPopBanner } from './TurnSpotlightOverlay';
 import { VinylPlayer } from './VinylPlayer';
 
 interface GameScreenProps {
   gameState: GameState;
+  effectiveTheme?: AppThemeId;
   onChangeState: (next: GameState) => void;
+  onOpenSettings?: () => void;
   onExitToHome: () => void;
   onPlayAgainSameSetup: () => void;
 }
 
 export function GameScreen({
   gameState,
+  effectiveTheme = 'neon',
   onChangeState,
+  onOpenSettings,
   onExitToHome,
   onPlayAgainSameSetup,
 }: GameScreenProps) {
@@ -78,9 +85,21 @@ export function GameScreen({
   const [guessTitle, setGuessTitle] = useState('');
   const [editingYear, setEditingYear] = useState(false);
   const [yearInput, setYearInput] = useState('');
+  const [stealRevealUnlocked, setStealRevealUnlocked] = useState(false);
 
   const activePlayer = gameState.players[gameState.currentPlayerIndex];
   const isDemo = gameState.settings.isDemoMode;
+  const stealLabel = resolveStealBannerText(gameState.settings.stealBannerText);
+
+  useEffect(() => {
+    if (gameState.turnPhase !== 'steal') {
+      setStealRevealUnlocked(false);
+      return;
+    }
+    setStealRevealUnlocked(false);
+    const t = window.setTimeout(() => setStealRevealUnlocked(true), 1000);
+    return () => window.clearTimeout(t);
+  }, [gameState.turnPhase, gameState.roundNumber]);
 
   useEffect(() => {
     return () => {
@@ -377,6 +396,12 @@ export function GameScreen({
 
   return (
     <div className="pt-safe pb-safe mx-auto flex min-h-screen w-full max-w-md flex-col overflow-x-hidden px-4 py-3">
+      <StealPopBanner
+        active={gameState.turnPhase === 'steal'}
+        triggerKey={`${gameState.roundNumber}-${activePlayer.id}-single-steal`}
+        text={stealLabel}
+        themeId={effectiveTheme}
+      />
       {/* Top HUD */}
       <header className="flex items-center justify-between gap-2 pb-3">
         <button
@@ -415,6 +440,16 @@ export function GameScreen({
               aria-label="Spotify eszköz"
             >
               <Smartphone className="h-4 w-4" />
+            </button>
+          )}
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
+              aria-label="Beállítások és témák"
+            >
+              <Settings className="h-4 w-4" />
             </button>
           )}
           <button
@@ -580,6 +615,7 @@ export function GameScreen({
             </div>
 
             <button
+              key="single-confirm-slot"
               type="button"
               disabled={gameState.selectedSlotIndex === null}
               onClick={handleConfirmSlot}
@@ -594,9 +630,9 @@ export function GameScreen({
         {gameState.turnPhase === 'steal' && (
           <div className="flex flex-1 flex-col justify-between gap-4">
             <div className="rounded-3xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 text-center">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold text-[#00E5FF]">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
                 <Zap className="h-3.5 w-3.5" />
-                LOPÁSI LEHETŐSÉG!
+                {stealLabel}
               </div>
               <p className="mt-2 text-sm font-bold text-white">
                 Szerinted {activePlayer.name} elrontotta? Válassz ki egy játékost és bökj egy másik helyre (1 🪙)!
@@ -657,12 +693,17 @@ export function GameScreen({
             />
 
             <button
+              key="single-reveal-steal"
               type="button"
+              disabled={!stealRevealUnlocked}
               onClick={handleRevealFromSteal}
-              className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-base font-black text-white shadow-xl active:scale-[0.98]"
+              className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-base font-black text-white shadow-xl active:scale-[0.98] disabled:opacity-55"
             >
-              Felfedés! 🃏
-              {gameState.stealAttempts.length > 0 &&
+              {!stealRevealUnlocked
+                ? '⏳ Lopási kör nyitva...'
+                : 'Felfedés! 🃏'}
+              {stealRevealUnlocked &&
+                gameState.stealAttempts.length > 0 &&
                 ` (${gameState.stealAttempts.length} lopás)`}
             </button>
           </div>

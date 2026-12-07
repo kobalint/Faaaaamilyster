@@ -27,6 +27,7 @@ interface HomeScreenProps {
   sfxMuted: boolean;
   onToggleSfx: () => void;
   onOpenSpotifyModal: () => void;
+  onOpenSettings: () => void;
   onResumeGame: () => void;
   onDiscardSavedGame: () => void;
   onResumeActiveRoom: () => void;
@@ -43,6 +44,7 @@ export function HomeScreen({
   sfxMuted,
   onToggleSfx,
   onOpenSpotifyModal,
+  onOpenSettings,
   onResumeGame,
   onDiscardSavedGame,
   onResumeActiveRoom,
@@ -87,6 +89,15 @@ export function HomeScreen({
             ) : (
               <Volume2 className="h-4 w-4 text-[#00E5FF]" />
             )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 active:scale-95"
+            aria-label="Beállítások és témák"
+            title="Beállítások és témák"
+          >
+            <Settings className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -284,7 +295,13 @@ export function HomeScreen({
           <Settings className="h-3.5 w-3.5" />
           Spotify beállítások
         </button>
-        <span>Otthoni családi kiadás</span>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="inline-flex items-center gap-1.5 font-semibold text-white/70 hover:text-white"
+        >
+          Téma & hang
+        </button>
       </div>
 
       {/* Rules Modal */}

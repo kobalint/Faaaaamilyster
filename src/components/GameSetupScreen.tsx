@@ -8,10 +8,12 @@ import {
   Loader2,
   Music2,
   Plus,
+  Settings,
   Trash2,
   Users,
 } from 'lucide-react';
 import type {
+  AppThemeId,
   GameSettings,
   PlayerSetupInput,
   PlaylistSummary,
@@ -19,6 +21,7 @@ import type {
   Track,
 } from '../types/game';
 import { MAX_PLAYERS } from '../game/engine';
+import { resolveStealBannerText } from '../theme/themes';
 import {
   extractPlaylistId,
   fetchPlaylistSummaryById,
@@ -53,8 +56,14 @@ const EMOJI_CHOICES = ['🦊', '🐻', '🚀', '🐸', '🦄', '🦁', '🌸', '
 interface GameSetupScreenProps {
   mode: 'board' | 'dj';
   spotifyUser: SpotifyUser | null;
+  roomPrefs: {
+    theme: AppThemeId;
+    allowGuestCustomTheme: boolean;
+    stealBannerText: string;
+  };
   onBack: () => void;
   onOpenSpotifyModal: () => void;
+  onOpenSettings: () => void;
   onStartBoardGame: (
     players: PlayerSetupInput[],
     tracks: Track[],
@@ -66,8 +75,10 @@ interface GameSetupScreenProps {
 export function GameSetupScreen({
   mode,
   spotifyUser,
+  roomPrefs,
   onBack,
   onOpenSpotifyModal,
+  onOpenSettings,
   onStartBoardGame,
   onStartDjMode,
 }: GameSetupScreenProps) {
@@ -256,6 +267,9 @@ export function GameSetupScreen({
         .filter((p) => selectedPlaylistIds.includes(p.id))
         .map((p) => p.name),
       isDemoMode: false,
+      theme: roomPrefs.theme,
+      allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
+      stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
     };
 
     if (mode === 'dj') {
@@ -289,7 +303,14 @@ export function GameSetupScreen({
         <h2 className="text-base font-black tracking-tight text-white">
           {mode === 'dj' ? 'DJ mód beállítása' : 'Új játék beállítása'}
         </h2>
-        <div className="w-16" />
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 active:scale-95"
+          aria-label="Beállítások és témák"
+        >
+          <Settings className="h-4 w-4" />
+        </button>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto pb-28">

@@ -71,6 +71,8 @@ export interface RevealOutcome {
   bonusTokenAwarded: boolean;
 }
 
+export type AppThemeId = 'neon' | 'grinch' | 'santa';
+
 export interface GameSettings {
   targetCards: number;
   enableTokens: boolean;
@@ -79,6 +81,9 @@ export interface GameSettings {
   playlistIds: string[];
   playlistNames: string[];
   isDemoMode: boolean;
+  stealBannerText?: string;
+  theme?: AppThemeId;
+  allowGuestCustomTheme?: boolean;
 }
 
 export type TurnPhase = 'ready' | 'listening' | 'steal' | 'reveal' | 'gameover';

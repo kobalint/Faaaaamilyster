@@ -234,16 +234,199 @@ body {
   animation: turn-screen-slide-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Cheeky Steal Banner Pop-In ("LOPÁS IDŐ!" / custom text) */
+@keyframes steal-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-9deg);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.16) rotate(4deg);
+  }
+  26% {
+    opacity: 1;
+    transform: scale(0.96) rotate(-2deg);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.03) rotate(1deg);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9) translateY(-14px);
+    visibility: hidden;
+  }
+}
+
+.animate-steal-pop-in {
+  animation: steal-pop-in 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes theme-float {
+  0% {
+    opacity: 0;
+    transform: translateY(-10vh) rotate(0deg);
+  }
+  15% {
+    opacity: 0.45;
+  }
+  85% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(108vh) rotate(220deg);
+  }
+}
+
+.animate-theme-float {
+  animation: theme-float linear infinite;
+}
+
+/* === App Themes: Grinch & Santa (Télapó) === */
+:root[data-theme="grinch"] {
+  --bg-deep: #071f12;
+  --bg-card: #0f3620;
+  --accent-pink: #76ff03;
+  --accent-gold: #ef4444;
+  --accent-cyan: #22c55e;
+}
+
+:root[data-theme="grinch"] body {
+  background-color: #071f12;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(118, 255, 3, 0.2), transparent 44%),
+    radial-gradient(circle at 85% 88%, rgba(239, 68, 68, 0.18), transparent 42%),
+    linear-gradient(180deg, #061c10 0%, #0b2d1b 52%, #071b11 100%);
+  background-attachment: fixed;
+}
+
+:root[data-theme="grinch"] [class*="bg-[#0E0A1A]"] {
+  background-color: rgba(6, 26, 15, 0.9) !important;
+}
+
+:root[data-theme="grinch"] [class*="bg-[#1A1230]"] {
+  background-color: rgba(14, 52, 31, 0.88) !important;
+}
+
+:root[data-theme="grinch"] [class*="bg-[#18112C]"] {
+  background-color: rgba(11, 44, 26, 0.97) !important;
+}
+
+:root[data-theme="grinch"] [class*="from-[#0E0A1A]"] {
+  --tw-gradient-from: #071f12 !important;
+  --tw-gradient-via: rgba(7, 31, 18, 0.95) !important;
+}
+
+:root[data-theme="grinch"] .glow-pink {
+  box-shadow: 0 0 28px rgba(118, 255, 3, 0.35);
+}
+
+:root[data-theme="grinch"] .glow-gold {
+  box-shadow: 0 0 28px rgba(239, 68, 68, 0.4);
+}
+
+@keyframes turn-border-loop-grinch {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 6px #76ff03,
+      inset 0 0 38px 10px rgba(118, 255, 3, 0.72),
+      0 0 26px rgba(118, 255, 3, 0.5);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 8px #ef4444,
+      inset 0 0 42px 12px rgba(239, 68, 68, 0.75),
+      0 0 26px rgba(239, 68, 68, 0.55);
+  }
+}
+
+:root[data-theme="grinch"] .animate-turn-border-loop {
+  animation: turn-border-loop-grinch 1.5s ease-in-out infinite;
+}
+
+:root[data-theme="santa"] {
+  --bg-deep: #240710;
+  --bg-card: #3d101d;
+  --accent-pink: #ef4444;
+  --accent-gold: #facc15;
+  --accent-cyan: #f8fafc;
+}
+
+:root[data-theme="santa"] body {
+  background-color: #240710;
+  background-image:
+    radial-gradient(circle at 20% 10%, rgba(239, 68, 68, 0.28), transparent 46%),
+    radial-gradient(circle at 84% 86%, rgba(250, 204, 21, 0.2), transparent 44%),
+    linear-gradient(180deg, #270711 0%, #15172e 55%, #220812 100%);
+  background-attachment: fixed;
+}
+
+:root[data-theme="santa"] [class*="bg-[#0E0A1A]"] {
+  background-color: rgba(34, 8, 16, 0.9) !important;
+}
+
+:root[data-theme="santa"] [class*="bg-[#1A1230]"] {
+  background-color: rgba(58, 16, 29, 0.86) !important;
+}
+
+:root[data-theme="santa"] [class*="bg-[#18112C]"] {
+  background-color: rgba(48, 13, 24, 0.97) !important;
+}
+
+:root[data-theme="santa"] [class*="from-[#0E0A1A]"] {
+  --tw-gradient-from: #240710 !important;
+  --tw-gradient-via: rgba(36, 7, 16, 0.95) !important;
+}
+
+:root[data-theme="santa"] .glow-pink {
+  box-shadow: 0 0 28px rgba(239, 68, 68, 0.45);
+}
+
+:root[data-theme="santa"] .glow-gold {
+  box-shadow: 0 0 28px rgba(250, 204, 21, 0.45);
+}
+
+@keyframes turn-border-loop-santa {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 6px #ef4444,
+      inset 0 0 38px 10px rgba(239, 68, 68, 0.78),
+      0 0 26px rgba(239, 68, 68, 0.5);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 8px #facc15,
+      inset 0 0 42px 12px rgba(250, 204, 21, 0.8),
+      0 0 28px rgba(250, 204, 21, 0.55);
+  }
+}
+
+:root[data-theme="santa"] .animate-turn-border-loop {
+  animation: turn-border-loop-santa 1.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turn-screen-flash,
   .animate-turn-marquee,
   .animate-turn-cta-pulse,
   .animate-turn-avatar-hop,
-  .animate-turn-screen-slide-in {
+  .animate-turn-screen-slide-in,
+  .animate-steal-pop-in,
+  .animate-theme-float {
     animation: none;
   }
 
-  .animate-turn-screen-flash {
+  .animate-turn-screen-flash,
+  .animate-steal-pop-in,
+  .animate-theme-float {
     display: none;
   }
 

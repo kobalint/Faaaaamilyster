@@ -13,6 +13,7 @@ import {
   toggleStealAttempt,
 } from '../game/engine';
 import type {
+  AppThemeId,
   GameSettings,
   GameState,
   PlayerSetupInput,
@@ -85,6 +86,7 @@ export class HostSessionController {
   private tracks: Track[];
   private gameState: GameState | null = null;
   private stealPassPlayerIds = new Set<string>();
+  private stealEnteredAt = 0;
   private pendingJoinRequests = new Map<string, PendingJoinRequest>();
   private playback: PlaybackMirror = {
     isPlaying: false,
@@ -260,6 +262,21 @@ export class HostSessionController {
     this.syncAll();
   }
 
+  updateRoomPreferences(patch: {
+    theme?: AppThemeId;
+    allowGuestCustomTheme?: boolean;
+    stealBannerText?: string;
+  }): void {
+    this.settings = { ...this.settings, ...patch };
+    if (this.gameState) {
+      this.gameState = {
+        ...this.gameState,
+        settings: { ...this.gameState.settings, ...patch },
+      };
+    }
+    this.syncAll();
+  }
+
   removeMember(clientId: string): void {
     if (clientId === this.hostClientId) return;
     const member = this.members.find((m) => m.clientId === clientId);
@@ -291,6 +308,7 @@ export class HostSessionController {
     const created = createGame(playersInput, this.tracks, this.settings);
     this.gameState = created;
     this.stealPassPlayerIds.clear();
+    this.stealEnteredAt = 0;
     this.pendingJoinRequests.clear();
     this.playback = { isPlaying: false, isLoading: false, error: null };
     this.syncAll();
@@ -365,6 +383,19 @@ export class HostSessionController {
     if (!this.gameState) return false;
     const active = this.gameState.players[this.gameState.currentPlayerIndex];
     return active?.id === clientId;
+  }
+
+  private allEligibleChallengersDecided(): boolean {
+    if (!this.gameState) return true;
+    const eligible = this.gameState.players.filter(
+      (p, idx) => idx !== this.gameState!.currentPlayerIndex && p.tokens >= 1
+    );
+    if (eligible.length === 0) return true;
+    return eligible.every(
+      (p) =>
+        this.gameState!.stealAttempts.some((a) => a.playerId === p.id) ||
+        this.stealPassPlayerIds.has(p.id)
+    );
   }
 
   private handleClientAction(action: ClientAction, fromPeerId: string | null): void {
@@ -585,7 +616,9 @@ export class HostSessionController {
         );
         this.gameState = next;
         this.stealPassPlayerIds.clear();
-        if (next.turnPhase === 'reveal') {
+        if (next.turnPhase === 'steal') {
+          this.stealEnteredAt = Date.now();
+        } else if (next.turnPhase === 'reveal') {
           this.stopPlaybackQuietly();
         }
         this.syncGameOnly();
@@ -644,6 +677,14 @@ export class HostSessionController {
       case 'REVEAL_NOW': {
         if (!this.isHostOrActive(action.clientId)) return;
         if (this.gameState.turnPhase !== 'steal') return;
+        // Prevent accidental double-tap/ghost-click immediately after confirming placement
+        // unless every eligible challenger has already voted.
+        if (
+          !this.allEligibleChallengersDecided() &&
+          Date.now() - this.stealEnteredAt < 1800
+        ) {
+          return;
+        }
         this.stopPlaybackQuietly();
         this.gameState = revealAndScore(this.gameState);
         this.syncGameOnly();

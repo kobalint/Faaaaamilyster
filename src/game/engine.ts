@@ -202,6 +202,7 @@ export function confirmPlacement(
 
   const hasEligibleChallenger =
     state.settings.enableTokens &&
+    activePlayer.timeline.length >= 1 &&
     state.players.some(
       (p, idx) => idx !== state.currentPlayerIndex && p.tokens >= 1
     );
@@ -523,7 +524,9 @@ export function addPlayerMidGame(
     color: playerInput.color,
     emoji: playerInput.emoji,
     timeline,
-    tokens: state.settings.startingTokens,
+    tokens: state.settings.enableTokens
+      ? Math.min(MAX_TOKENS, Math.max(0, state.settings.startingTokens))
+      : 0,
   };
 
   return {

@@ -1,3 +1,6 @@
+import type { AppThemeId } from '../types/game';
+import { getThemeMeta, resolveStealBannerText } from '../theme/themes';
+
 interface TurnSpotlightOverlayProps {
   active: boolean;
   flashTriggerKey: string;
@@ -62,6 +65,48 @@ export function TurnMarqueeRibbon() {
       <div className="animate-turn-marquee whitespace-nowrap">
         <span>{label.repeat(4)}</span>
         <span aria-hidden="true">{label.repeat(4)}</span>
+      </div>
+    </div>
+  );
+}
+
+interface StealPopBannerProps {
+  active: boolean;
+  triggerKey: string;
+  text?: string | null;
+  themeId?: AppThemeId | null;
+}
+
+export function StealPopBanner({
+  active,
+  triggerKey,
+  text,
+  themeId,
+}: StealPopBannerProps) {
+  if (!active) return null;
+
+  const theme = getThemeMeta(themeId);
+  const displayText = resolveStealBannerText(text);
+
+  return (
+    <div
+      key={`steal-pop-${triggerKey}`}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center px-5"
+    >
+      <div
+        className="animate-steal-pop-in max-w-sm rounded-3xl border-4 px-6 py-4 text-center shadow-2xl"
+        style={theme.stealCardStyle}
+      >
+        <div className="text-3xl leading-none tracking-widest drop-shadow">
+          {theme.stealEmojis}
+        </div>
+        <p className="mt-2 text-2xl font-black uppercase tracking-wider text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]">
+          {displayText}
+        </p>
+        <p className="mt-1 text-xs font-extrabold uppercase tracking-widest text-white/90">
+          Lehetőséged van lecsapni a kártyára!
+        </p>
       </div>
     </div>
   );

@@ -411,4 +411,80 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     await guest1.leave();
     await host.closeRoom();
   });
+
+  it('prevents accidental premature reveal immediately after CONFIRM_PLACEMENT and syncs room theme/steal preferences', async () => {
+    const hub = createInMemoryTransportHub();
+    let hostPublic = null as PublicGameState | null;
+    let guestPublic = null as PublicGameState | null;
+    let guestLobby = null as LobbyState | null;
+
+    const host = new HostSessionController({
+      roomCode: 'STEL',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: {
+        ...BASE_SETTINGS,
+        theme: 'grinch',
+        allowGuestCustomTheme: false,
+        stealBannerText: 'CSÓRÁS TIME!',
+      },
+      tracks: DEMO_TRACKS.slice(0, 15),
+      transport: hub.connect('peer-host'),
+      playbackHandlers: makeNoopPlayback(),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        hostPublic = s;
+      },
+    });
+
+    const guest1 = new GuestSessionController({
+      roomCode: 'STEL',
+      clientId: 'guest-1',
+      profile: { name: 'Apa', emoji: '🐻', color: '#00E5FF' },
+      transportFactory: () => hub.connect('peer-g1'),
+      onLobbyChange: (l) => {
+        guestLobby = l;
+      },
+      onPublicStateChange: (s) => {
+        guestPublic = s;
+      },
+      onConnectionChange: () => undefined,
+    });
+
+    expect(guestLobby?.settings.theme).toBe('grinch');
+    expect(guestLobby?.settings.stealBannerText).toBe('CSÓRÁS TIME!');
+
+    host.startGame();
+    host.dispatchLocalAction({ type: 'START_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+    host.dispatchLocalAction({
+      type: 'CONFIRM_PLACEMENT',
+      clientId: 'host-1',
+      slotIndex: 0,
+    });
+    expect(hostPublic?.turnPhase).toBe('steal');
+
+    // Immediate premature REVEAL_NOW (<1.8s) while guest-1 hasn't decided MUST be ignored
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+    expect(hostPublic?.turnPhase).toBe('steal');
+    expect(guestPublic?.turnPhase).toBe('steal');
+
+    // Live preference update propagates to active game & guests
+    host.updateRoomPreferences({
+      theme: 'santa',
+      allowGuestCustomTheme: true,
+      stealBannerText: 'MIKULÁS LOPÁS!',
+    });
+    expect(guestPublic?.settings.theme).toBe('santa');
+    expect(guestPublic?.settings.allowGuestCustomTheme).toBe(true);
+    expect(guestPublic?.settings.stealBannerText).toBe('MIKULÁS LOPÁS!');
+
+    // Once all challengers decide (guest-1 steals or passes), immediate REVEAL_NOW works right away
+    guest1.sendAction({ type: 'TOGGLE_STEAL', clientId: 'guest-1', slotIndex: 1 });
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+    expect(hostPublic?.turnPhase).toBe('reveal');
+
+    await guest1.leave();
+    await host.closeRoom();
+  });
 });

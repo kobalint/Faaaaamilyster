@@ -1,5 +1,6 @@
-import type { GameSettings, GameState, Track } from '../types/game';
+import type { AppThemeId, GameSettings, GameState, Track } from '../types/game';
 import type { RoomMember } from '../multiplayer/protocol';
+import { DEFAULT_STEAL_BANNER_TEXT, normalizeThemeId } from '../theme/themes';
 
 export interface SpotifyTokens {
   accessToken: string;
@@ -15,6 +16,9 @@ export interface PkceSession {
 export interface AppPrefs {
   sfxMuted: boolean;
   preferredDeviceId?: string;
+  theme: AppThemeId;
+  allowGuestCustomTheme: boolean;
+  stealBannerText: string;
 }
 
 const KEYS = {
@@ -162,15 +166,34 @@ export function removeYearOverride(trackId: string): Record<string, number> {
 
 export function getAppPrefs(): AppPrefs {
   const raw = safeGet(KEYS.PREFS);
-  if (!raw) return { sfxMuted: false };
+  if (!raw) {
+    return {
+      sfxMuted: false,
+      theme: 'neon',
+      allowGuestCustomTheme: false,
+      stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
+    };
+  }
   try {
-    const parsed = JSON.parse(raw) as AppPrefs;
+    const parsed = JSON.parse(raw) as Partial<AppPrefs>;
     return {
       sfxMuted: Boolean(parsed?.sfxMuted),
       preferredDeviceId: parsed?.preferredDeviceId,
+      theme: normalizeThemeId(parsed?.theme),
+      allowGuestCustomTheme: Boolean(parsed?.allowGuestCustomTheme),
+      stealBannerText:
+        typeof parsed?.stealBannerText === 'string' &&
+        parsed.stealBannerText.trim().length > 0
+          ? parsed.stealBannerText.trim()
+          : DEFAULT_STEAL_BANNER_TEXT,
     };
   } catch {
-    return { sfxMuted: false };
+    return {
+      sfxMuted: false,
+      theme: 'neon',
+      allowGuestCustomTheme: false,
+      stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
+    };
   }
 }
 

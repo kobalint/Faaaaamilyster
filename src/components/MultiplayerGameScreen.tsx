@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
   SkipForward,
   Smartphone,
   Sparkles,
@@ -19,9 +20,11 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import type { AppThemeId } from '../types/game';
 import { MAX_TOKENS } from '../game/engine';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
 import type { ClientAction, PublicGameState } from '../multiplayer/protocol';
+import { resolveStealBannerText } from '../theme/themes';
 import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
   playCardFlip,
@@ -35,7 +38,7 @@ import { Confetti } from './Confetti';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { Timeline } from './Timeline';
-import { TurnMarqueeRibbon, TurnSpotlightOverlay } from './TurnSpotlightOverlay';
+import { StealPopBanner, TurnMarqueeRibbon, TurnSpotlightOverlay } from './TurnSpotlightOverlay';
 import { VinylPlayer } from './VinylPlayer';
 
 interface MultiplayerGameScreenProps {
@@ -43,9 +46,11 @@ interface MultiplayerGameScreenProps {
   myClientId: string;
   publicState: PublicGameState;
   connectionStatus: GuestConnectionStatus | 'host';
+  effectiveTheme?: AppThemeId;
   errorToast: string | null;
   onAction: (action: ClientAction) => void;
   onOpenDevicePicker?: () => void;
+  onOpenSettings?: () => void;
   onReconnect?: () => void;
   onPlayAgain?: () => void;
   onMinimizeToHome: () => void;
@@ -57,9 +62,11 @@ export function MultiplayerGameScreen({
   myClientId,
   publicState,
   connectionStatus,
+  effectiveTheme = 'neon',
   errorToast,
   onAction,
   onOpenDevicePicker,
+  onOpenSettings,
   onReconnect,
   onPlayAgain,
   onMinimizeToHome,
@@ -73,12 +80,15 @@ export function MultiplayerGameScreen({
   const [editingYear, setEditingYear] = useState(false);
   const [yearInput, setYearInput] = useState('');
   const [starterCounts, setStarterCounts] = useState<Record<string, number>>({});
+  const [stealRevealUnlocked, setStealRevealUnlocked] = useState(false);
+  const [confirmEarlyReveal, setConfirmEarlyReveal] = useState(false);
 
   const activePlayer = publicState.players[publicState.currentPlayerIndex];
   const myPlayer = publicState.players.find((p) => p.id === myClientId) || null;
   const isMyTurn = activePlayer?.id === myClientId;
   const canControlTurn = isMyTurn || isHost;
   const isDemo = publicState.settings.isDemoMode;
+  const stealLabel = resolveStealBannerText(publicState.settings.stealBannerText);
   const maxStarterCards = Math.max(0, publicState.settings.targetCards - 1);
   const minPlayerCards = publicState.players.reduce(
     (min, p) => Math.min(min, p.timeline.length),
@@ -127,6 +137,9 @@ export function MultiplayerGameScreen({
     if (prevPhase !== publicState.turnPhase) {
       if (publicState.turnPhase === 'steal') {
         playStealAlert();
+        if (!isMyTurn) {
+          impactMedium();
+        }
       } else if (publicState.turnPhase === 'reveal') {
         playCardFlip();
         if (
@@ -146,7 +159,29 @@ export function MultiplayerGameScreen({
 
     prevPhaseRef.current = publicState.turnPhase;
     prevRoundRef.current = publicState.roundNumber;
-  }, [publicState.turnPhase, publicState.roundNumber, publicState.revealOutcome]);
+  }, [publicState.turnPhase, publicState.roundNumber, publicState.revealOutcome, isMyTurn]);
+
+  // Prevent accidental touch-bounce skip when entering steal phase
+  useEffect(() => {
+    setConfirmEarlyReveal(false);
+    if (publicState.turnPhase !== 'steal') {
+      setStealRevealUnlocked(false);
+      return;
+    }
+    setStealRevealUnlocked(false);
+    const unlockTimer = window.setTimeout(() => {
+      setStealRevealUnlocked(true);
+    }, 2000);
+    return () => window.clearTimeout(unlockTimer);
+  }, [publicState.turnPhase, publicState.roundNumber]);
+
+  useEffect(() => {
+    if (!confirmEarlyReveal) return;
+    const resetTimer = window.setTimeout(() => {
+      setConfirmEarlyReveal(false);
+    }, 4000);
+    return () => window.clearTimeout(resetTimer);
+  }, [confirmEarlyReveal]);
 
   // Steal readiness calculation
   const eligibleChallengers = publicState.players.filter(
@@ -260,6 +295,13 @@ export function MultiplayerGameScreen({
         intensity={publicState.turnPhase === 'ready' ? 'full' : 'subtle'}
       />
 
+      <StealPopBanner
+        active={publicState.turnPhase === 'steal'}
+        triggerKey={`${publicState.roundNumber}-${activePlayer.id}-steal`}
+        text={stealLabel}
+        themeId={effectiveTheme}
+      />
+
       {/* Top HUD */}
       <header className="flex items-center justify-between gap-2 pb-2">
         <button
@@ -316,6 +358,16 @@ export function MultiplayerGameScreen({
               aria-label="Spotify eszköz"
             >
               <Smartphone className="h-4 w-4" />
+            </button>
+          )}
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
+              aria-label="Beállítások és témák"
+            >
+              <Settings className="h-4 w-4" />
             </button>
           )}
           <button
@@ -569,6 +621,7 @@ export function MultiplayerGameScreen({
                 )}
 
                 <button
+                  key="cta-start-turn"
                   type="button"
                   onClick={() => {
                     impactMedium();
@@ -689,6 +742,7 @@ export function MultiplayerGameScreen({
                 </div>
 
                 <button
+                  key="cta-confirm-placement"
                   type="button"
                   disabled={pendingSlotIndex === null}
                   onClick={() => {
@@ -732,9 +786,9 @@ export function MultiplayerGameScreen({
         {publicState.turnPhase === 'steal' && (
           <div className="flex flex-1 flex-col justify-between gap-3">
             <div className="rounded-3xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 text-center">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold text-[#00E5FF]">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
                 <Zap className="h-3.5 w-3.5" />
-                LOPÁSI LEHETŐSÉG!
+                {stealLabel}
               </div>
               <p className="mt-2 text-sm font-bold text-white">
                 {isMyTurn
@@ -800,22 +854,52 @@ export function MultiplayerGameScreen({
             )}
 
             {canControlTurn ? (
-              <button
-                type="button"
-                onClick={() => {
-                  impactMedium();
-                  onAction({ type: 'REVEAL_NOW', clientId: myClientId });
-                }}
-                className={`flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-base font-black shadow-xl transition active:scale-[0.98] ${
-                  allChallengersDecided
-                    ? 'bg-[#1DB954] text-black shadow-[0_0_28px_rgba(29,185,84,0.45)]'
-                    : 'glow-gold bg-gradient-to-r from-[#FFB800] to-[#FF2E93] text-white'
-                }`}
-              >
-                {allChallengersDecided
-                  ? 'Mindenki döntött — Felfedés! 🃏'
-                  : `Felfedés! 🃏 (${decidedCount}/${eligibleChallengers.length})`}
-              </button>
+              allChallengersDecided ? (
+                <button
+                  key="cta-reveal-ready"
+                  type="button"
+                  onClick={() => {
+                    impactMedium();
+                    onAction({ type: 'REVEAL_NOW', clientId: myClientId });
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1DB954] py-4 text-base font-black text-black shadow-[0_0_28px_rgba(29,185,84,0.45)] transition active:scale-[0.98]"
+                >
+                  Mindenki döntött — Felfedés! 🃏
+                </button>
+              ) : !stealRevealUnlocked ? (
+                <button
+                  key="cta-reveal-locked"
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 py-3.5 text-sm font-extrabold text-white/60 opacity-75"
+                >
+                  ⏳ Lopási kör nyitva — várakozás ({decidedCount}/{eligibleChallengers.length})
+                </button>
+              ) : !confirmEarlyReveal ? (
+                <button
+                  key="cta-reveal-ask-early"
+                  type="button"
+                  onClick={() => {
+                    impactLight();
+                    setConfirmEarlyReveal(true);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/50 bg-amber-500/15 py-3.5 text-sm font-extrabold text-amber-100 transition active:scale-[0.98]"
+                >
+                  Felfedés lopás előtt ({decidedCount}/{eligibleChallengers.length} döntött)
+                </button>
+              ) : (
+                <button
+                  key="cta-reveal-confirm-early"
+                  type="button"
+                  onClick={() => {
+                    impactMedium();
+                    onAction({ type: 'REVEAL_NOW', clientId: myClientId });
+                  }}
+                  className="glow-gold flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FFB800] to-[#FF2E93] py-4 text-sm font-black text-white shadow-xl transition active:scale-[0.98]"
+                >
+                  Biztosan felfeded lopás előtt? Koppints újra! 🃏
+                </button>
+              )
             ) : (
               <p className="text-center text-xs text-white/55">
                 Várakozás a Házigazdára a felfedéshez...
@@ -952,6 +1036,7 @@ export function MultiplayerGameScreen({
 
               {canControlTurn ? (
                 <button
+                  key="cta-next-turn"
                   type="button"
                   onClick={() => {
                     impactLight();

@@ -10,19 +10,23 @@ import {
   Link2,
   Loader2,
   Music2,
+  Palette,
   RefreshCw,
+  Settings,
   Share2,
   Trash2,
   Users,
   Wifi,
 } from 'lucide-react';
 import type {
+  AppThemeId,
   GameSettings,
   PlaylistSummary,
   SpotifyUser,
   Track,
 } from '../types/game';
 import { MAX_PLAYERS } from '../game/engine';
+import { resolveStealBannerText } from '../theme/themes';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
 import {
   buildRoomInviteUrl,
@@ -53,9 +57,22 @@ interface HostLobbyProps {
   myClientId: string;
   lobby: LobbyState | null;
   spotifyUser: SpotifyUser | null;
+  roomPrefs: {
+    theme: AppThemeId;
+    allowGuestCustomTheme: boolean;
+    stealBannerText: string;
+  };
   onMinimizeToHome: () => void;
   onCloseRoom: () => void;
   onOpenSpotifyModal: () => void;
+  onOpenSettings: () => void;
+  onUpdateRoomPrefs: (
+    patch: Partial<{
+      theme: AppThemeId;
+      allowGuestCustomTheme: boolean;
+      stealBannerText: string;
+    }>
+  ) => void;
   onUpdateHostProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
   onSetHostPlaying: (isPlaying: boolean) => void;
   onUpdateConfig: (settings: GameSettings, tracks: Track[]) => void;
@@ -74,6 +91,7 @@ interface GuestLobbyProps {
   errorMessage: string | null;
   onMinimizeToHome: () => void;
   onLeaveRoom: () => void;
+  onOpenSettings: () => void;
   onJoinRoom: (roomCode: string, profile: { name: string; emoji: string; color: string }) => void;
   onUpdateGuestProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
   onReconnect: () => void;
@@ -93,9 +111,12 @@ function HostLobbyView({
   myClientId,
   lobby,
   spotifyUser,
+  roomPrefs,
   onMinimizeToHome,
   onCloseRoom,
   onOpenSpotifyModal,
+  onOpenSettings,
+  onUpdateRoomPrefs,
   onUpdateHostProfile,
   onSetHostPlaying,
   onUpdateConfig,
@@ -214,10 +235,22 @@ function HostLobbyView({
         .filter((p) => selectedPlaylistIds.includes(p.id))
         .map((p) => p.name),
       isDemoMode: false,
+      theme: roomPrefs.theme,
+      allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
+      stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
     };
     onUpdateConfig(settings, loadedTracks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetCards, enableTokens, startAtMiddle, selectedPlaylistIds, loadedTracks]);
+  }, [
+    targetCards,
+    enableTokens,
+    startAtMiddle,
+    selectedPlaylistIds,
+    loadedTracks,
+    roomPrefs.theme,
+    roomPrefs.allowGuestCustomTheme,
+    roomPrefs.stealBannerText,
+  ]);
 
   const handleCopyCode = async () => {
     try {
@@ -309,6 +342,14 @@ function HostLobbyView({
             <Wifi className="h-3.5 w-3.5" />
             Házigazda
           </span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 active:scale-95"
+            aria-label="Beállítások és témák"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={onCloseRoom}
@@ -681,6 +722,35 @@ function HostLobbyView({
               />
             </button>
           </div>
+
+          {enableTokens && (
+            <div className="space-y-2 border-t border-white/10 pt-3">
+              <label className="block">
+                <span className="text-xs font-bold text-white/85">
+                  Lopás felirat szövege (pl. CSÓRÁS TIME!)
+                </span>
+                <input
+                  type="text"
+                  value={roomPrefs.stealBannerText}
+                  maxLength={32}
+                  onChange={(e) =>
+                    onUpdateRoomPrefs({ stealBannerText: e.target.value })
+                  }
+                  placeholder="LOPÁS IDŐ!"
+                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-black uppercase tracking-wide text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                />
+              </label>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-2 text-xs font-bold text-white/85 hover:bg-white/10"
+          >
+            <Palette className="h-4 w-4 text-[#FFB800]" />
+            Téma & vendég téma-engedély ({roomPrefs.theme.toUpperCase()})
+          </button>
         </section>
 
         {startError && (
@@ -724,6 +794,7 @@ function GuestLobbyView({
   errorMessage,
   onMinimizeToHome,
   onLeaveRoom,
+  onOpenSettings,
   onJoinRoom,
   onUpdateGuestProfile,
   onReconnect,
@@ -763,17 +834,25 @@ function GuestLobbyView({
           {submitted ? 'Főmenü' : 'Vissza'}
         </button>
         <span className="text-sm font-black text-white">Csatlakozás szobához</span>
-        {submitted ? (
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={onLeaveRoom}
-            className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-200"
+            onClick={onOpenSettings}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80 active:scale-95"
+            aria-label="Beállítások és témák"
           >
-            Kilépés
+            <Settings className="h-4 w-4" />
           </button>
-        ) : (
-          <div className="w-16" />
-        )}
+          {submitted && (
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-200"
+            >
+              Kilépés
+            </button>
+          )}
+        </div>
       </div>
 
       {!submitted ? (
