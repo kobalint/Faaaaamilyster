@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { PublicGameState } from '../multiplayer/protocol';
 import type { GameState, Track } from '../types/game';
 import { GameScreen } from './GameScreen';
+import { MatchAwardsPanel } from './MatchAwardsPanel';
 import { MultiplayerGameScreen } from './MultiplayerGameScreen';
+import { RevealCard } from './RevealCard';
 import { TargetCardsPicker } from './TargetCardsPicker';
 
 function makeTrack(id: string, year: number): Track {
@@ -68,6 +70,9 @@ function makePublicState(overrides: Partial<PublicGameState> = {}): PublicGameSt
     revealOutcome: null,
     winnerId: null,
     roundNumber: 1,
+    roundHistory: [],
+    timerRemainingMs: null,
+    timerTotalMs: null,
     playback: { isPlaying: false, isLoading: false, error: null },
     pendingJoinRequests: [],
     ...overrides,
@@ -318,5 +323,71 @@ describe('Active turn visual alert rendering', () => {
     expect(customHtml).toContain('Egyedi cél kártyaszám');
     expect(customHtml).toContain('<span>5</span>');
     expect(customHtml).toContain('border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]');
+  });
+
+  it('renders RevealCard Play/Pause control, ReactionPickerBar, and MatchAwardsPanel on gameover', () => {
+    const revealCardHtml = renderToStaticMarkup(
+      <RevealCard
+        track={makeTrack('rc1', 1998)}
+        isPlaying={true}
+        onTogglePlay={() => undefined}
+      />
+    );
+    expect(revealCardHtml).toContain('Szünet');
+    expect(revealCardHtml).toContain('reveal-card-surface');
+
+    const awardsHtml = renderToStaticMarkup(
+      <MatchAwardsPanel
+        players={[
+          { id: 'p1', name: 'Anya', color: '#FF2E93', emoji: '🦊', timeline: [makeTrack('a', 1990)], tokens: 2 },
+          { id: 'p2', name: 'Apa', color: '#00E5FF', emoji: '🐻', timeline: [makeTrack('b', 2000)], tokens: 2 },
+        ]}
+        roundHistory={[
+          {
+            roundNumber: 1,
+            activePlayerId: 'p1',
+            trackId: 't1',
+            activePlayerCorrect: false,
+            stealerPlayerId: 'p2',
+            attemptedStealerIds: ['p2'],
+            bonusTokenAwarded: false,
+            artistTitleMatched: false,
+          },
+        ]}
+      />
+    );
+    expect(awardsHtml).toContain('Különdíjak');
+    expect(awardsHtml).toContain('Mestertolvaj');
+    expect(awardsHtml).toContain('Elsőszámú Áldozat');
+
+    const mpScreenWithReactionsHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'reveal',
+          revealedTrack: makeTrack('rv2', 1999),
+          revealOutcome: {
+            activePlayerCorrect: true,
+            stealerPlayerId: null,
+            insertedTrack: makeTrack('rv2', 1999),
+            bonusTokenAwarded: true,
+            autoGuessResult: {
+              artistMatched: true,
+              titleMatched: true,
+              bothMatched: true,
+            },
+          },
+          currentGuess: { artist: 'Artist rv2', title: 'Song rv2' },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+    expect(mpScreenWithReactionsHtml).toContain('Reakció');
+    expect(mpScreenWithReactionsHtml).toContain('Telitalálat!');
   });
 });

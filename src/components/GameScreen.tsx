@@ -47,6 +47,8 @@ import {
 } from '../utils/soundEffects';
 import { Confetti } from './Confetti';
 import { DevicePicker } from './DevicePicker';
+import { MatchAwardsPanel } from './MatchAwardsPanel';
+import { PhaseCountdownBar } from './PhaseCountdownBar';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { Timeline } from './Timeline';
@@ -90,6 +92,9 @@ export function GameScreen({
   const activePlayer = gameState.players[gameState.currentPlayerIndex];
   const isDemo = gameState.settings.isDemoMode;
   const stealLabel = resolveStealBannerText(gameState.settings.stealBannerText);
+  const keepPlayingOnReveal = gameState.settings.keepPlayingOnReveal !== false;
+  const turnTimerSeconds = gameState.settings.turnTimerSeconds ?? 0;
+  const stealTimerSeconds = gameState.settings.stealTimerSeconds ?? 0;
 
   useEffect(() => {
     if (gameState.turnPhase !== 'steal') {
@@ -122,6 +127,10 @@ export function GameScreen({
       setIsAudioLoading(true);
       try {
         await playTrack(trackUri, preferredDeviceId, startOffsetMs);
+        const refreshedDevice = getAppPrefs().preferredDeviceId;
+        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
+          setPreferredDeviceId(refreshedDevice);
+        }
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -187,6 +196,10 @@ export function GameScreen({
         setIsPlaying(false);
       } else {
         await resumePlayback(preferredDeviceId);
+        const refreshedDevice = getAppPrefs().preferredDeviceId;
+        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
+          setPreferredDeviceId(refreshedDevice);
+        }
         setIsPlaying(true);
       }
     } catch {
@@ -259,7 +272,9 @@ export function GameScreen({
       );
       setSelectedChallengerId(firstEligible?.id || null);
     } else if (next.turnPhase === 'reveal') {
-      await stopAudio();
+      if (!keepPlayingOnReveal) {
+        await stopAudio();
+      }
       playCardFlip();
       if (next.revealOutcome?.activePlayerCorrect) {
         notifySuccess();
@@ -273,7 +288,9 @@ export function GameScreen({
 
   const handleRevealFromSteal = async () => {
     impactMedium();
-    await stopAudio();
+    if (!keepPlayingOnReveal) {
+      await stopAudio();
+    }
     const next = revealAndScore(gameState);
     onChangeState(next);
     playCardFlip();
@@ -289,6 +306,7 @@ export function GameScreen({
 
   const handleNextTurn = () => {
     impactLight();
+    stopAudio().catch(() => undefined);
     setEditingYear(false);
     setSelectedChallengerId(null);
     setGuessArtist('');
@@ -352,24 +370,31 @@ export function GameScreen({
           </p>
         </div>
 
-        <div className="my-6 space-y-2.5 overflow-y-auto">
-          {sorted.map((p, idx) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3"
-            >
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-black text-white/45">
-                  #{idx + 1}
+        <div className="my-5 flex-1 space-y-4 overflow-y-auto">
+          <div className="space-y-2.5">
+            {sorted.map((p, idx) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-black text-white/45">
+                    #{idx + 1}
+                  </span>
+                  <span className="text-2xl">{p.emoji}</span>
+                  <span className="text-sm font-extrabold text-white">{p.name}</span>
+                </div>
+                <span className="text-sm font-black text-[#FFB800]">
+                  {p.timeline.length} kártya
                 </span>
-                <span className="text-2xl">{p.emoji}</span>
-                <span className="text-sm font-extrabold text-white">{p.name}</span>
               </div>
-              <span className="text-sm font-black text-[#FFB800]">
-                {p.timeline.length} kártya
-              </span>
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <MatchAwardsPanel
+            players={gameState.players}
+            roundHistory={gameState.roundHistory}
+          />
         </div>
 
         <div className="space-y-2.5">
@@ -549,6 +574,35 @@ export function GameScreen({
 
         {gameState.turnPhase === 'listening' && (
           <div className="flex flex-1 flex-col justify-between gap-4">
+            {turnTimerSeconds > 0 && (
+              <PhaseCountdownBar
+                remainingMs={turnTimerSeconds * 1000}
+                totalMs={turnTimerSeconds * 1000}
+                phaseKey={`single-listening-${gameState.roundNumber}`}
+                label="Tippelési idő"
+                onExpire={() => {
+                  const slot =
+                    gameState.selectedSlotIndex ??
+                    Math.floor(activePlayer.timeline.length / 2);
+                  const next = confirmPlacement(gameState, slot, {
+                    artist: guessArtist.trim(),
+                    title: guessTitle.trim(),
+                  });
+                  onChangeState(next);
+                  if (next.turnPhase === 'steal') {
+                    playStealAlert();
+                    const firstEligible = next.players.find(
+                      (p, idx) => idx !== next.currentPlayerIndex && p.tokens >= 1
+                    );
+                    setSelectedChallengerId(firstEligible?.id || null);
+                  } else if (next.turnPhase === 'reveal') {
+                    if (!keepPlayingOnReveal) stopAudio().catch(() => undefined);
+                    playCardFlip();
+                  }
+                }}
+              />
+            )}
+
             <VinylPlayer
               isPlaying={isPlaying}
               isLoading={isAudioLoading}
@@ -629,6 +683,18 @@ export function GameScreen({
 
         {gameState.turnPhase === 'steal' && (
           <div className="flex flex-1 flex-col justify-between gap-4">
+            {stealTimerSeconds > 0 && (
+              <PhaseCountdownBar
+                remainingMs={stealTimerSeconds * 1000}
+                totalMs={stealTimerSeconds * 1000}
+                phaseKey={`single-steal-${gameState.roundNumber}`}
+                label="Lopási idő"
+                onExpire={() => {
+                  handleRevealFromSteal().catch(() => undefined);
+                }}
+              />
+            )}
+
             <div className="rounded-3xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 text-center">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
                 <Zap className="h-3.5 w-3.5" />
@@ -737,17 +803,66 @@ export function GameScreen({
                   '😅 Sajnos nem talált — a kártya kikerült a játékból.'}
               </div>
 
-              <RevealCard track={gameState.currentTrack} />
+              <RevealCard
+                track={gameState.currentTrack}
+                isPlaying={isPlaying}
+                isAudioLoading={isAudioLoading}
+                onTogglePlay={handleTogglePlay}
+              />
+
+              {gameState.revealOutcome.stealTokenRefunded && (
+                <p className="text-center text-xs font-extrabold text-[#00E5FF]">
+                  🪙 Sikeres lopás — a felhasznált zseton visszajárt!
+                </p>
+              )}
 
               {gameState.currentGuess && (
-                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs">
-                  <p className="font-extrabold text-[#FFB800]">
-                    ✍️ {activePlayer.name} tippje:
-                  </p>
-                  <p className="mt-0.5 font-bold text-white">
+                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-extrabold text-[#FFB800]">
+                      ✍️ {activePlayer.name} tippje:
+                    </p>
+                    {gameState.revealOutcome.autoGuessResult?.bothMatched && (
+                      <span className="rounded-full bg-[#1DB954]/25 px-2 py-0.5 text-[10px] font-black text-[#1DB954]">
+                        🎯 Telitalálat!{' '}
+                        {gameState.revealOutcome.bonusTokenAwarded
+                          ? '+1 🪙'
+                          : 'Max 🪙'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-bold text-white">
                     {gameState.currentGuess.artist || '—'} —{' '}
                     {gameState.currentGuess.title || '—'}
                   </p>
+                  {gameState.revealOutcome.autoGuessResult && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          gameState.revealOutcome.autoGuessResult.artistMatched
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-white/10 text-white/55'
+                        }`}
+                      >
+                        Előadó:{' '}
+                        {gameState.revealOutcome.autoGuessResult.artistMatched
+                          ? '✓'
+                          : '✗'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          gameState.revealOutcome.autoGuessResult.titleMatched
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-white/10 text-white/55'
+                        }`}
+                      >
+                        Cím:{' '}
+                        {gameState.revealOutcome.autoGuessResult.titleMatched
+                          ? '✓'
+                          : '✗'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

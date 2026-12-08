@@ -23,7 +23,11 @@ import {
 import type { AppThemeId } from '../types/game';
 import { MAX_TOKENS } from '../game/engine';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
-import type { ClientAction, PublicGameState } from '../multiplayer/protocol';
+import type {
+  ClientAction,
+  PublicGameState,
+  ReactionEvent,
+} from '../multiplayer/protocol';
 import { resolveStealBannerText } from '../theme/themes';
 import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
@@ -35,6 +39,9 @@ import {
   playYourTurnAlert,
 } from '../utils/soundEffects';
 import { Confetti } from './Confetti';
+import { FloatingReactionsOverlay, ReactionPickerBar } from './FloatingReactions';
+import { MatchAwardsPanel } from './MatchAwardsPanel';
+import { PhaseCountdownBar } from './PhaseCountdownBar';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { Timeline } from './Timeline';
@@ -48,6 +55,7 @@ interface MultiplayerGameScreenProps {
   connectionStatus: GuestConnectionStatus | 'host';
   effectiveTheme?: AppThemeId;
   errorToast: string | null;
+  reactions?: ReactionEvent[];
   onAction: (action: ClientAction) => void;
   onOpenDevicePicker?: () => void;
   onOpenSettings?: () => void;
@@ -64,6 +72,7 @@ export function MultiplayerGameScreen({
   connectionStatus,
   effectiveTheme = 'neon',
   errorToast,
+  reactions = [],
   onAction,
   onOpenDevicePicker,
   onOpenSettings,
@@ -230,31 +239,38 @@ export function MultiplayerGameScreen({
           </p>
         </div>
 
-        <div className="my-6 space-y-2.5 overflow-y-auto">
-          {sorted.map((p, idx) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3"
-            >
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-black text-white/45">
-                  #{idx + 1}
-                </span>
-                <span className="text-2xl">{p.emoji}</span>
-                <span className="text-sm font-extrabold text-white">
-                  {p.name}
-                  {p.id === myClientId && (
-                    <span className="ml-2 rounded-full bg-[#FF2E93]/25 px-2 py-0.5 text-[10px] text-pink-200">
-                      Te
-                    </span>
-                  )}
+        <div className="my-5 flex-1 space-y-4 overflow-y-auto">
+          <div className="space-y-2.5">
+            {sorted.map((p, idx) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-black text-white/45">
+                    #{idx + 1}
+                  </span>
+                  <span className="text-2xl">{p.emoji}</span>
+                  <span className="text-sm font-extrabold text-white">
+                    {p.name}
+                    {p.id === myClientId && (
+                      <span className="ml-2 rounded-full bg-[#FF2E93]/25 px-2 py-0.5 text-[10px] text-pink-200">
+                        Te
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <span className="text-sm font-black text-[#FFB800]">
+                  {p.timeline.length} kártya
                 </span>
               </div>
-              <span className="text-sm font-black text-[#FFB800]">
-                {p.timeline.length} kártya
-              </span>
-            </div>
-          ))}
+            ))}
+          </div>
+
+          <MatchAwardsPanel
+            players={publicState.players}
+            roundHistory={publicState.roundHistory}
+          />
         </div>
 
         <div className="space-y-2.5">
@@ -287,6 +303,7 @@ export function MultiplayerGameScreen({
 
   return (
     <div className="pt-safe pb-safe relative mx-auto flex min-h-screen w-full max-w-md flex-col px-4 py-3">
+      <FloatingReactionsOverlay reactions={reactions} />
       <TurnSpotlightOverlay
         active={
           isMyTurn &&
@@ -771,6 +788,29 @@ export function MultiplayerGameScreen({
 
         {publicState.turnPhase === 'listening' && (
           <div className="flex flex-1 flex-col justify-between gap-3">
+            {publicState.timerRemainingMs !== null &&
+              publicState.timerTotalMs !== null && (
+                <PhaseCountdownBar
+                  remainingMs={publicState.timerRemainingMs}
+                  totalMs={publicState.timerTotalMs}
+                  phaseKey={`mp-listening-${publicState.roundNumber}-${publicState.timerTotalMs}`}
+                  label="Tippelési idő"
+                  onExpire={() => {
+                    if (isMyTurn && pendingSlotIndex !== null) {
+                      onAction({
+                        type: 'CONFIRM_PLACEMENT',
+                        clientId: myClientId,
+                        slotIndex: pendingSlotIndex,
+                        guess: {
+                          artist: guessArtist.trim(),
+                          title: guessTitle.trim(),
+                        },
+                      });
+                    }
+                  }}
+                />
+              )}
+
             {isMyTurn && (
               <div className="rounded-full border border-[#1DB954]/40 bg-[#1DB954]/10 px-3 py-1 text-center text-[11px] font-extrabold text-[#1DB954]">
                 Te következel — válassz helyet az idővonalon!
@@ -919,6 +959,16 @@ export function MultiplayerGameScreen({
 
         {publicState.turnPhase === 'steal' && (
           <div className="flex flex-1 flex-col justify-between gap-3">
+            {publicState.timerRemainingMs !== null &&
+              publicState.timerTotalMs !== null && (
+                <PhaseCountdownBar
+                  remainingMs={publicState.timerRemainingMs}
+                  totalMs={publicState.timerTotalMs}
+                  phaseKey={`mp-steal-${publicState.roundNumber}-${publicState.timerTotalMs}`}
+                  label="Lopási idő"
+                />
+              )}
+
             <div className="rounded-3xl border border-[#00E5FF]/40 bg-[#00E5FF]/10 p-4 text-center">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#00E5FF]/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-[#00E5FF]">
                 <Zap className="h-3.5 w-3.5" />
@@ -1077,17 +1127,75 @@ export function MultiplayerGameScreen({
                   '😅 Sajnos nem talált — a kártya kikerült a játékból.'}
               </div>
 
-              <RevealCard track={publicState.revealedTrack} />
+              <RevealCard
+                track={publicState.revealedTrack}
+                isPlaying={publicState.playback.isPlaying}
+                isAudioLoading={publicState.playback.isLoading}
+                onTogglePlay={
+                  canControlTurn
+                    ? () =>
+                        onAction({
+                          type: 'PLAYBACK_CMD',
+                          clientId: myClientId,
+                          command: 'toggle',
+                        })
+                    : undefined
+                }
+              />
+
+              {publicState.revealOutcome.stealTokenRefunded && (
+                <p className="text-center text-xs font-extrabold text-[#00E5FF]">
+                  🪙 Sikeres lopás — a felhasznált zseton visszajárt!
+                </p>
+              )}
 
               {publicState.currentGuess && (
-                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs">
-                  <p className="font-extrabold text-[#FFB800]">
-                    ✍️ {activePlayer.name} tippje:
-                  </p>
-                  <p className="mt-0.5 font-bold text-white">
+                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-extrabold text-[#FFB800]">
+                      ✍️ {activePlayer.name} tippje:
+                    </p>
+                    {publicState.revealOutcome.autoGuessResult?.bothMatched && (
+                      <span className="rounded-full bg-[#1DB954]/25 px-2 py-0.5 text-[10px] font-black text-[#1DB954]">
+                        🎯 Telitalálat!{' '}
+                        {publicState.revealOutcome.bonusTokenAwarded
+                          ? '+1 🪙'
+                          : 'Max 🪙'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-bold text-white">
                     {publicState.currentGuess.artist || '—'} —{' '}
                     {publicState.currentGuess.title || '—'}
                   </p>
+                  {publicState.revealOutcome.autoGuessResult && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          publicState.revealOutcome.autoGuessResult.artistMatched
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-white/10 text-white/55'
+                        }`}
+                      >
+                        Előadó:{' '}
+                        {publicState.revealOutcome.autoGuessResult.artistMatched
+                          ? '✓'
+                          : '✗'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          publicState.revealOutcome.autoGuessResult.titleMatched
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-white/10 text-white/55'
+                        }`}
+                      >
+                        Cím:{' '}
+                        {publicState.revealOutcome.autoGuessResult.titleMatched
+                          ? '✓'
+                          : '✗'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1205,6 +1313,15 @@ export function MultiplayerGameScreen({
             </div>
           )}
       </main>
+
+      <div className="pt-2">
+        <ReactionPickerBar
+          onSend={(emoji) => {
+            impactLight();
+            onAction({ type: 'SEND_REACTION', clientId: myClientId, emoji });
+          }}
+        />
+      </div>
 
       <ScoreboardModal
         isOpen={showScoreboard}

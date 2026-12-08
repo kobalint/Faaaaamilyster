@@ -64,14 +64,36 @@ export interface TrackGuess {
   title: string;
 }
 
+export interface AutoGuessResult {
+  artistMatched: boolean;
+  titleMatched: boolean;
+  bothMatched: boolean;
+}
+
 export interface RevealOutcome {
   activePlayerCorrect: boolean;
   stealerPlayerId: string | null;
   insertedTrack: Track;
   bonusTokenAwarded: boolean;
+  autoGuessResult?: AutoGuessResult;
+  stealTokenRefunded?: boolean;
+}
+
+export interface RoundHistoryEntry {
+  roundNumber: number;
+  activePlayerId: string;
+  trackId: string;
+  activePlayerCorrect: boolean;
+  stealerPlayerId: string | null;
+  attemptedStealerIds: string[];
+  bonusTokenAwarded: boolean;
+  artistTitleMatched: boolean;
 }
 
 export type AppThemeId = 'neon' | 'grinch' | 'santa';
+
+export type TurnTimerSeconds = 0 | 30 | 45 | 60;
+export type StealTimerSeconds = 0 | 15 | 25;
 
 export interface GameSettings {
   targetCards: number;
@@ -84,6 +106,10 @@ export interface GameSettings {
   stealBannerText?: string;
   theme?: AppThemeId;
   allowGuestCustomTheme?: boolean;
+  refundTokenOnSuccessfulSteal?: boolean;
+  keepPlayingOnReveal?: boolean;
+  turnTimerSeconds?: TurnTimerSeconds;
+  stealTimerSeconds?: StealTimerSeconds;
 }
 
 export type TurnPhase = 'ready' | 'listening' | 'steal' | 'reveal' | 'gameover';
@@ -103,4 +129,5 @@ export interface GameState {
   turnPhase: TurnPhase;
   winnerId: string | null;
   roundNumber: number;
+  roundHistory?: RoundHistoryEntry[];
 }

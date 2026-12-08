@@ -531,4 +531,102 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     await guest1.leave();
     await host.closeRoom();
   });
+
+  it('broadcasts live reactions, keeps music playing on reveal when configured, and runs steal timer auto-reveal cleanly', async () => {
+    const hub = createInMemoryTransportHub();
+    let hostPublic = null as PublicGameState | null;
+    let guestReactionCount = 0;
+    let pauseCalls = 0;
+
+    const host = new HostSessionController({
+      roomCode: 'LIVE',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: {
+        ...BASE_SETTINGS,
+        keepPlayingOnReveal: true,
+        stealTimerSeconds: 15,
+      },
+      tracks: DEMO_TRACKS.slice(0, 15),
+      transport: hub.connect('peer-host'),
+      playbackHandlers: {
+        ...makeNoopPlayback(),
+        pausePlayback: async () => {
+          pauseCalls += 1;
+        },
+      },
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        hostPublic = s;
+      },
+    });
+
+    const guest1 = new GuestSessionController({
+      roomCode: 'LIVE',
+      clientId: 'guest-1',
+      profile: { name: 'Apa', emoji: '🐻', color: '#00E5FF' },
+      transportFactory: () => hub.connect('peer-g1'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+      onReaction: () => {
+        guestReactionCount += 1;
+      },
+    });
+
+    host.startGame();
+    host.dispatchLocalAction({ type: 'START_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+
+    // Reaction broadcast + rate limit check (2nd instant send ignored, invalid emoji ignored)
+    host.dispatchLocalAction({
+      type: 'SEND_REACTION',
+      clientId: 'host-1',
+      emoji: '🔥',
+    });
+    host.dispatchLocalAction({
+      type: 'SEND_REACTION',
+      clientId: 'host-1',
+      emoji: '😂',
+    });
+    host.dispatchLocalAction({
+      type: 'SEND_REACTION',
+      clientId: 'host-1',
+      emoji: 'NOT_ALLOWED',
+    });
+    expect(guestReactionCount).toBe(1);
+
+    // Enter steal phase -> timerRemainingMs must be populated (~15000ms)
+    host.dispatchLocalAction({
+      type: 'CONFIRM_PLACEMENT',
+      clientId: 'host-1',
+      slotIndex: 0,
+    });
+    expect(hostPublic?.turnPhase).toBe('steal');
+    expect(hostPublic?.timerTotalMs).toBe(15000);
+    expect(hostPublic?.timerRemainingMs).toBeGreaterThan(0);
+
+    // Force reveal after challengers decide -> keepPlayingOnReveal:true should NOT pause playback yet!
+    guest1.sendAction({ type: 'PASS_STEAL', clientId: 'guest-1' });
+    const pauseBeforeReveal = pauseCalls;
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+    expect(hostPublic?.turnPhase).toBe('reveal');
+    expect(pauseCalls).toBe(pauseBeforeReveal);
+
+    // Playback toggle command works during reveal too
+    host.dispatchLocalAction({
+      type: 'PLAYBACK_CMD',
+      clientId: 'host-1',
+      command: 'toggle',
+    });
+    await Promise.resolve();
+
+    // Advancing turn pauses playback
+    host.dispatchLocalAction({ type: 'NEXT_TURN', clientId: 'host-1' });
+    expect(hostPublic?.turnPhase).toBe('ready');
+    expect(pauseCalls).toBeGreaterThan(pauseBeforeReveal);
+
+    await guest1.leave();
+    await host.closeRoom();
+  });
 });

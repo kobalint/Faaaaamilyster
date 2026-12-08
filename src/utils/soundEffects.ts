@@ -126,6 +126,10 @@ export function startDemoSynthGroove(seedNumber: number): void {
   demoLoopTimer = window.setInterval(tick, 340);
 }
 
+export function playTimerTick(urgent = false): void {
+  playTone(urgent ? 987.77 : 740, 0.055, 'triangle', urgent ? 0.1 : 0.06, 0);
+}
+
 export function stopDemoSynthGroove(): void {
   if (demoLoopTimer !== null && typeof window !== 'undefined') {
     window.clearInterval(demoLoopTimer);

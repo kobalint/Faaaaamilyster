@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Plus, Target, Zap } from 'lucide-react';
 import type { Player, StealAttempt, Track } from '../types/game';
 
@@ -32,13 +33,43 @@ export function Timeline({
   activeChallengerId,
   onSelectSlot,
 }: TimelineProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const slotRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (container.scrollWidth <= container.clientWidth) return;
+
+    if (selectedSlotIndex !== null) {
+      const slotEl = slotRefs.current.get(selectedSlotIndex);
+      if (slotEl) {
+        const targetLeft =
+          slotEl.offsetLeft - container.clientWidth / 2 + slotEl.clientWidth / 2;
+        container.scrollTo({
+          left: Math.max(0, targetLeft),
+          behavior: 'smooth',
+        });
+        return;
+      }
+    }
+
+    container.scrollTo({
+      left: Math.max(0, (container.scrollWidth - container.clientWidth) / 2),
+      behavior: 'smooth',
+    });
+  }, [selectedSlotIndex, timeline.length, mode]);
+
   if (mode === 'preview') {
     return (
-      <div className="timeline-scroll flex items-center gap-2 overflow-x-auto pb-2 pt-1">
+      <div
+        ref={containerRef}
+        className="timeline-scroll flex items-center gap-2 overflow-x-auto pb-2 pt-1"
+      >
         {timeline.map((track) => (
           <div
             key={track.id}
-            className="flex w-24 shrink-0 flex-col items-center rounded-2xl border border-white/10 bg-[#1A1230] px-2.5 py-2.5 text-center shadow"
+            className="timeline-card-surface flex w-24 shrink-0 flex-col items-center rounded-2xl border px-2.5 py-2.5 text-center shadow"
           >
             <span className="text-xl font-black text-[#FFB800]">{track.year}</span>
             <span className="mt-0.5 line-clamp-1 w-full text-[11px] font-semibold text-white/85">
@@ -54,7 +85,10 @@ export function Timeline({
   }
 
   return (
-    <div className="timeline-scroll flex items-stretch gap-2 overflow-x-auto px-1 pb-3 pt-2">
+    <div
+      ref={containerRef}
+      className="timeline-scroll flex items-stretch gap-2 overflow-x-auto px-1 pb-3 pt-2"
+    >
       {Array.from({ length: timeline.length + 1 }, (_, slotIdx) => {
         const isActivePick = selectedSlotIndex === slotIdx;
         const steal = stealAttempts.find((s) => s.slotIndex === slotIdx);
@@ -74,6 +108,10 @@ export function Timeline({
           <div key={`slot-${slotIdx}`} className="flex items-stretch gap-2">
             {/* Slot button */}
             <button
+              ref={(el) => {
+                if (el) slotRefs.current.set(slotIdx, el);
+                else slotRefs.current.delete(slotIdx);
+              }}
               type="button"
               disabled={isDisabled}
               onClick={() => onSelectSlot?.(slotIdx)}
@@ -116,7 +154,7 @@ export function Timeline({
 
             {/* Existing card after this slot */}
             {slotIdx < timeline.length && (
-              <div className="flex w-28 shrink-0 flex-col justify-between rounded-2xl border border-white/15 bg-gradient-to-b from-[#231842] to-[#17102C] p-3 text-center shadow-lg">
+              <div className="timeline-card-surface flex w-28 shrink-0 flex-col justify-between rounded-2xl border p-3 text-center shadow-lg">
                 <span className="text-2xl font-black tracking-tight text-[#FFB800]">
                   {timeline[slotIdx].year}
                 </span>

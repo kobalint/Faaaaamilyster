@@ -355,4 +355,75 @@ describe('Hitster game engine flow', () => {
     expect(skipped.players[0].timeline).toHaveLength(p1TimelineBefore);
     expect(skipped.players[0].tokens).toBe(p1TokensBefore);
   });
+
+  it('auto-awards bonus token on fuzzy artist + title match and keeps manual undo toggle', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`g${i}`, 1980 + i)),
+      SETTINGS
+    );
+    state = {
+      ...state,
+      players: state.players.map((p, i) =>
+        i === 0 ? { ...p, timeline: [makeTrack('base', 1990)], tokens: 2 } : p
+      ),
+      currentTrack: {
+        ...makeTrack('q1', 1975),
+        artists: 'Queen',
+        title: 'Bohemian Rhapsody - Remastered 2011',
+      },
+      currentGuess: { artist: 'Quen', title: 'Bohemian Rapsody' },
+      selectedSlotIndex: 0,
+      turnPhase: 'listening',
+    };
+
+    const revealed = revealAndScore(state);
+    expect(revealed.revealOutcome?.autoGuessResult?.bothMatched).toBe(true);
+    expect(revealed.revealOutcome?.bonusTokenAwarded).toBe(true);
+    expect(revealed.players[0].tokens).toBe(3);
+    expect(revealed.roundHistory).toHaveLength(1);
+    expect(revealed.roundHistory?.[0].artistTitleMatched).toBe(true);
+
+    // Manual override can revoke auto-awarded bonus token
+    const toggledOff = toggleBonusTokenOnReveal(revealed);
+    expect(toggledOff.revealOutcome?.bonusTokenAwarded).toBe(false);
+    expect(toggledOff.players[0].tokens).toBe(2);
+    expect(toggledOff.roundHistory?.[0].bonusTokenAwarded).toBe(false);
+  });
+
+  it('refunds 1 token to successful stealer when refundTokenOnSuccessfulSteal is enabled and reverses cleanly on year override', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`r${i}`, 1980 + i)),
+      { ...SETTINGS, startingTokens: 3, refundTokenOnSuccessfulSteal: true }
+    );
+    state = {
+      ...state,
+      players: [
+        { ...state.players[0], timeline: [makeTrack('s1', 1990)], tokens: 3 },
+        { ...state.players[1], timeline: [makeTrack('s2', 1985)], tokens: 3 },
+        { ...state.players[2], timeline: [makeTrack('s3', 2000)], tokens: 3 },
+      ],
+      currentTrack: makeTrack('d1', 1975),
+      turnPhase: 'listening',
+    };
+
+    // p1 wrongly chooses slot 1 (> 1990)
+    state = confirmPlacement(state, 1);
+    // p2 steals slot 0 (< 1990 -> wins!)
+    state = toggleStealAttempt(state, 'p2', 0);
+
+    const revealed = revealAndScore(state);
+    expect(revealed.revealOutcome?.stealerPlayerId).toBe('p2');
+    expect(revealed.revealOutcome?.stealTokenRefunded).toBe(true);
+    // Spent 1 to steal, refunded 1 on win -> stays at 3!
+    expect(revealed.players[1].tokens).toBe(3);
+
+    // Year override makes active player right instead (1995 > 1990): p2's refunded token is reverted to 2!
+    const corrected = overrideCurrentTrackYearOnReveal(revealed, 1995);
+    expect(corrected.revealOutcome?.activePlayerCorrect).toBe(true);
+    expect(corrected.revealOutcome?.stealerPlayerId).toBeNull();
+    expect(corrected.revealOutcome?.stealTokenRefunded).toBe(false);
+    expect(corrected.players[1].tokens).toBe(2);
+  });
 });

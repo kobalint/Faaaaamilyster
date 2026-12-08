@@ -18,7 +18,9 @@ import type {
   PlayerSetupInput,
   PlaylistSummary,
   SpotifyUser,
+  StealTimerSeconds,
   Track,
+  TurnTimerSeconds,
 } from '../types/game';
 import { MAX_PLAYERS } from '../game/engine';
 import { resolveStealBannerText } from '../theme/themes';
@@ -61,6 +63,9 @@ interface GameSetupScreenProps {
     theme: AppThemeId;
     allowGuestCustomTheme: boolean;
     stealBannerText: string;
+    keepPlayingOnReveal: boolean;
+    turnTimerSeconds: TurnTimerSeconds;
+    stealTimerSeconds: StealTimerSeconds;
   };
   onBack: () => void;
   onOpenSpotifyModal: () => void;
@@ -106,6 +111,15 @@ export function GameSetupScreen({
 
   const [targetCards, setTargetCards] = useState(10);
   const [enableTokens, setEnableTokens] = useState(true);
+  const [startingTokens, setStartingTokens] = useState(2);
+  const [refundTokenOnSuccessfulSteal, setRefundTokenOnSuccessfulSteal] =
+    useState(false);
+  const [turnTimerSeconds, setTurnTimerSeconds] = useState<TurnTimerSeconds>(
+    roomPrefs.turnTimerSeconds
+  );
+  const [stealTimerSeconds, setStealTimerSeconds] = useState<StealTimerSeconds>(
+    roomPrefs.stealTimerSeconds
+  );
   const [startAtMiddle, setStartAtMiddle] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -261,7 +275,8 @@ export function GameSetupScreen({
     const settings: GameSettings = {
       targetCards,
       enableTokens,
-      startingTokens: 2,
+      startingTokens,
+      refundTokenOnSuccessfulSteal,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
       playlistNames: playlists
@@ -271,6 +286,9 @@ export function GameSetupScreen({
       theme: roomPrefs.theme,
       allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
       stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
+      keepPlayingOnReveal: roomPrefs.keepPlayingOnReveal,
+      turnTimerSeconds,
+      stealTimerSeconds,
     };
 
     if (mode === 'dj') {
@@ -562,7 +580,7 @@ export function GameSetupScreen({
                     Zsetonok és Lopás
                   </p>
                   <p className="text-xs text-white/55">
-                    2 kezdő zseton, dalcsere és lopás engedélyezve
+                    Kezdő zsetonok, dalcsere és lopás engedélyezve
                   </p>
                 </div>
                 <button
@@ -578,6 +596,107 @@ export function GameSetupScreen({
                     }`}
                   />
                 </button>
+              </div>
+
+              {enableTokens && (
+                <div className="space-y-3 rounded-2xl border border-white/10 bg-[#0E0A1A]/70 p-3">
+                  <div>
+                    <p className="mb-1.5 text-xs font-bold text-white/75">
+                      Kezdő zsetonszám (🪙)
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[2, 3, 4, 5].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          onClick={() => setStartingTokens(count)}
+                          className={`rounded-xl border py-1.5 text-xs font-black transition ${
+                            startingTokens === count
+                              ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                              : 'border-white/15 bg-white/5 text-white/70'
+                          }`}
+                        >
+                          {count} 🪙
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        Sikeres lopásnál visszajár a zseton
+                      </p>
+                      <p className="text-[11px] text-white/55">
+                        Ha elviszed a lapot, visszakapod az elköltött 1 🪙-t.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRefundTokenOnSuccessfulSteal((v) => !v)
+                      }
+                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                        refundTokenOnSuccessfulSteal
+                          ? 'bg-[#00E5FF]'
+                          : 'bg-white/20'
+                      }`}
+                    >
+                      <div
+                        className={`h-5 w-5 rounded-full bg-white transition ${
+                          refundTokenOnSuccessfulSteal
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2 rounded-2xl border border-white/10 bg-[#0E0A1A]/70 p-3">
+                <p className="text-xs font-bold text-white/75">
+                  Visszaszámláló tippeléshez
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {([0, 30, 45, 60] as TurnTimerSeconds[]).map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setTurnTimerSeconds(sec)}
+                      className={`rounded-xl border py-1.5 text-xs font-bold transition ${
+                        turnTimerSeconds === sec
+                          ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                          : 'border-white/15 bg-white/5 text-white/70'
+                      }`}
+                    >
+                      {sec === 0 ? 'Nincs' : `${sec} mp`}
+                    </button>
+                  ))}
+                </div>
+                {enableTokens && (
+                  <>
+                    <p className="pt-1 text-xs font-bold text-white/75">
+                      Lopási időkeret
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {([0, 15, 25] as StealTimerSeconds[]).map((sec) => (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => setStealTimerSeconds(sec)}
+                          className={`rounded-xl border py-1.5 text-xs font-bold transition ${
+                            stealTimerSeconds === sec
+                              ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                              : 'border-white/15 bg-white/5 text-white/70'
+                          }`}
+                        >
+                          {sec === 0 ? 'Nincs' : `${sec} mp`}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </>
           )}

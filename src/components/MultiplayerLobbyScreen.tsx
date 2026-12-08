@@ -23,7 +23,9 @@ import type {
   GameSettings,
   PlaylistSummary,
   SpotifyUser,
+  StealTimerSeconds,
   Track,
+  TurnTimerSeconds,
 } from '../types/game';
 import { MAX_PLAYERS } from '../game/engine';
 import { resolveStealBannerText } from '../theme/themes';
@@ -62,6 +64,9 @@ interface HostLobbyProps {
     theme: AppThemeId;
     allowGuestCustomTheme: boolean;
     stealBannerText: string;
+    keepPlayingOnReveal: boolean;
+    turnTimerSeconds: TurnTimerSeconds;
+    stealTimerSeconds: StealTimerSeconds;
   };
   onMinimizeToHome: () => void;
   onCloseRoom: () => void;
@@ -72,6 +77,9 @@ interface HostLobbyProps {
       theme: AppThemeId;
       allowGuestCustomTheme: boolean;
       stealBannerText: string;
+      keepPlayingOnReveal: boolean;
+      turnTimerSeconds: TurnTimerSeconds;
+      stealTimerSeconds: StealTimerSeconds;
     }>
   ) => void;
   onUpdateHostProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
@@ -145,6 +153,9 @@ function HostLobbyView({
 
   const [targetCards, setTargetCards] = useState(10);
   const [enableTokens, setEnableTokens] = useState(true);
+  const [startingTokens, setStartingTokens] = useState(2);
+  const [refundTokenOnSuccessfulSteal, setRefundTokenOnSuccessfulSteal] =
+    useState(false);
   const [startAtMiddle, setStartAtMiddle] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -229,7 +240,8 @@ function HostLobbyView({
     const settings: GameSettings = {
       targetCards,
       enableTokens,
-      startingTokens: 2,
+      startingTokens,
+      refundTokenOnSuccessfulSteal,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
       playlistNames: playlists
@@ -239,18 +251,26 @@ function HostLobbyView({
       theme: roomPrefs.theme,
       allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
       stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
+      keepPlayingOnReveal: roomPrefs.keepPlayingOnReveal,
+      turnTimerSeconds: roomPrefs.turnTimerSeconds,
+      stealTimerSeconds: roomPrefs.stealTimerSeconds,
     };
     onUpdateConfig(settings, loadedTracks);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     targetCards,
     enableTokens,
+    startingTokens,
+    refundTokenOnSuccessfulSteal,
     startAtMiddle,
     selectedPlaylistIds,
     loadedTracks,
     roomPrefs.theme,
     roomPrefs.allowGuestCustomTheme,
     roomPrefs.stealBannerText,
+    roomPrefs.keepPlayingOnReveal,
+    roomPrefs.turnTimerSeconds,
+    roomPrefs.stealTimerSeconds,
   ]);
 
   const handleCopyCode = async () => {
@@ -677,7 +697,7 @@ function HostLobbyView({
 
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-white">
-              Zsetonok és Lopás (2 kezdő 🪙)
+              Zsetonok és Lopás
             </span>
             <button
               type="button"
@@ -692,6 +712,93 @@ function HostLobbyView({
                 }`}
               />
             </button>
+          </div>
+
+          {enableTokens && (
+            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#0E0A1A]/75 p-3">
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold text-white/75">
+                  Kezdő zsetonszám (🪙)
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[2, 3, 4, 5].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => setStartingTokens(count)}
+                      className={`rounded-xl border py-1 text-xs font-black transition ${
+                        startingTokens === count
+                          ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                          : 'border-white/15 bg-white/5 text-white/70'
+                      }`}
+                    >
+                      {count} 🪙
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-white">
+                  Sikeres lopásnál visszajár az 1 🪙
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRefundTokenOnSuccessfulSteal((v) => !v)}
+                  className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition ${
+                    refundTokenOnSuccessfulSteal ? 'bg-[#00E5FF]' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white transition ${
+                      refundTokenOnSuccessfulSteal
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2 rounded-2xl border border-white/10 bg-[#0E0A1A]/75 p-3">
+            <p className="text-[11px] font-bold text-white/75">
+              Visszaszámláló kör / lopás
+            </p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([0, 30, 45, 60] as TurnTimerSeconds[]).map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => onUpdateRoomPrefs({ turnTimerSeconds: sec })}
+                  className={`rounded-xl border py-1 text-[11px] font-extrabold transition ${
+                    roomPrefs.turnTimerSeconds === sec
+                      ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                      : 'border-white/15 bg-white/5 text-white/70'
+                  }`}
+                >
+                  {sec === 0 ? 'Ki' : `${sec} mp`}
+                </button>
+              ))}
+            </div>
+            {enableTokens && (
+              <div className="grid grid-cols-3 gap-1.5 pt-1">
+                {([0, 15, 25] as StealTimerSeconds[]).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => onUpdateRoomPrefs({ stealTimerSeconds: sec })}
+                    className={`rounded-xl border py-1 text-[11px] font-extrabold transition ${
+                      roomPrefs.stealTimerSeconds === sec
+                        ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                        : 'border-white/15 bg-white/5 text-white/70'
+                    }`}
+                  >
+                    {sec === 0 ? 'Lopás: Ki' : `Lopás: ${sec} mp`}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between">
@@ -1009,8 +1116,27 @@ function GuestLobbyView({
                 </p>
                 <p>
                   🏆 <strong>Cél:</strong> {lobby.settings.targetCards} kártya •{' '}
-                  {lobby.settings.enableTokens ? 'Zsetonok & lopás BE' : 'Zsetonok KI'}
+                  {lobby.settings.enableTokens
+                    ? `${lobby.settings.startingTokens} kezdő 🪙${
+                        lobby.settings.refundTokenOnSuccessfulSteal
+                          ? ' (sikeres lopás visszajár)'
+                          : ''
+                      }`
+                    : 'Zsetonok KI'}
                 </p>
+                {((lobby.settings.turnTimerSeconds ?? 0) > 0 ||
+                  (lobby.settings.stealTimerSeconds ?? 0) > 0) && (
+                  <p>
+                    ⏱️ <strong>Időzítő:</strong>{' '}
+                    {(lobby.settings.turnTimerSeconds ?? 0) > 0
+                      ? `${lobby.settings.turnTimerSeconds} mp tipp`
+                      : 'Nincs tipp limit'}{' '}
+                    •{' '}
+                    {(lobby.settings.stealTimerSeconds ?? 0) > 0
+                      ? `${lobby.settings.stealTimerSeconds} mp lopás`
+                      : 'Nincs lopás limit'}
+                  </p>
+                )}
               </div>
             </>
           )}

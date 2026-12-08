@@ -1,5 +1,5 @@
-import { Check, Lock, Palette, Users, Volume2, VolumeX, X, Zap } from 'lucide-react';
-import type { AppThemeId } from '../types/game';
+import { Check, Lock, Music2, Palette, Timer, Users, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import type { AppThemeId, StealTimerSeconds, TurnTimerSeconds } from '../types/game';
 import {
   STEAL_TEXT_PRESETS,
   THEMES,
@@ -12,6 +12,9 @@ interface SettingsModalProps {
   effectiveTheme: AppThemeId;
   allowGuestCustomTheme: boolean;
   stealBannerText: string;
+  keepPlayingOnReveal: boolean;
+  turnTimerSeconds: TurnTimerSeconds;
+  stealTimerSeconds: StealTimerSeconds;
   sfxMuted: boolean;
   isGuestInRoom: boolean;
   roomHostThemeId?: AppThemeId;
@@ -19,6 +22,9 @@ interface SettingsModalProps {
   onSelectTheme: (theme: AppThemeId) => void;
   onToggleAllowGuestTheme: (allow: boolean) => void;
   onChangeStealBannerText: (text: string) => void;
+  onToggleKeepPlayingOnReveal: (keepPlaying: boolean) => void;
+  onChangeTurnTimerSeconds: (sec: TurnTimerSeconds) => void;
+  onChangeStealTimerSeconds: (sec: StealTimerSeconds) => void;
   onToggleSfx: () => void;
   onClose: () => void;
 }
@@ -31,6 +37,9 @@ export function SettingsModal({
   effectiveTheme,
   allowGuestCustomTheme,
   stealBannerText,
+  keepPlayingOnReveal,
+  turnTimerSeconds,
+  stealTimerSeconds,
   sfxMuted,
   isGuestInRoom,
   roomHostThemeId,
@@ -38,6 +47,9 @@ export function SettingsModal({
   onSelectTheme,
   onToggleAllowGuestTheme,
   onChangeStealBannerText,
+  onToggleKeepPlayingOnReveal,
+  onChangeTurnTimerSeconds,
+  onChangeStealTimerSeconds,
   onToggleSfx,
   onClose,
 }: SettingsModalProps) {
@@ -211,6 +223,76 @@ export function SettingsModal({
                     }`}
                   >
                     {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+                  <Music2 className="h-3.5 w-3.5 text-[#1DB954]" />
+                  Zene szóljon tovább felfedéskor
+                </p>
+                <p className="mt-0.5 text-[11px] text-white/55">
+                  Felfedés után is szól tovább a dal, amíg tovább nem léptek.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={keepPlayingOnReveal}
+                onClick={() => onToggleKeepPlayingOnReveal(!keepPlayingOnReveal)}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                  keepPlayingOnReveal ? 'bg-[#1DB954]' : 'bg-white/20'
+                }`}
+              >
+                <div
+                  className={`h-5 w-5 rounded-full bg-white transition ${
+                    keepPlayingOnReveal ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="space-y-2 border-t border-white/10 pt-3">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+                <Timer className="h-3.5 w-3.5 text-[#FFB800]" />
+                Gondolkodási időzítő (Wi-Fi körben)
+              </p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {([0, 30, 45, 60] as TurnTimerSeconds[]).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => onChangeTurnTimerSeconds(sec)}
+                    className={`rounded-xl border py-1.5 text-[11px] font-extrabold transition ${
+                      turnTimerSeconds === sec
+                        ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                        : 'border-white/15 bg-white/5 text-white/70'
+                    }`}
+                  >
+                    {sec === 0 ? 'Ki' : `${sec} mp`}
+                  </button>
+                ))}
+              </div>
+
+              <p className="pt-1 text-[11px] font-extrabold text-white/80">
+                Lopási időzítő (Wi-Fi lopásnál)
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([0, 15, 25] as StealTimerSeconds[]).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => onChangeStealTimerSeconds(sec)}
+                    className={`rounded-xl border py-1.5 text-[11px] font-extrabold transition ${
+                      stealTimerSeconds === sec
+                        ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                        : 'border-white/15 bg-white/5 text-white/70'
+                    }`}
+                  >
+                    {sec === 0 ? 'Ki' : `${sec} mp`}
                   </button>
                 ))}
               </div>

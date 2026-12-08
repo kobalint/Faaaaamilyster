@@ -1,14 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Disc3 } from 'lucide-react';
+import { Disc3, Loader2, Pause, Play } from 'lucide-react';
 import type { Track } from '../types/game';
 import { looksLikeCompilationOrRemaster } from '../utils/shuffle';
 
 interface RevealCardProps {
   track: Track;
   flippedInitially?: boolean;
+  isPlaying?: boolean;
+  isAudioLoading?: boolean;
+  onTogglePlay?: () => void;
 }
 
-export function RevealCard({ track, flippedInitially = true }: RevealCardProps) {
+export function RevealCard({
+  track,
+  flippedInitially = true,
+  isPlaying = false,
+  isAudioLoading = false,
+  onTogglePlay,
+}: RevealCardProps) {
   const [flipped, setFlipped] = useState(false);
 
   useEffect(() => {
@@ -30,13 +39,13 @@ export function RevealCard({ track, flippedInitially = true }: RevealCardProps) 
         className={`flip-card-inner min-h-[250px] ${flipped ? 'is-flipped' : ''}`}
       >
         {/* Front (Mystery back of card) */}
-        <div className="flip-card-face absolute inset-0 flex flex-col items-center justify-center rounded-3xl border border-[#FF2E93]/40 bg-gradient-to-br from-[#231645] to-[#130C24] p-6 shadow-2xl">
+        <div className="reveal-card-surface flip-card-face absolute inset-0 flex flex-col items-center justify-center rounded-3xl border p-6 shadow-2xl">
           <Disc3 className="h-16 w-16 animate-spin text-[#FF2E93]" />
           <p className="mt-3 text-sm font-semibold text-white/75">Felfedés...</p>
         </div>
 
         {/* Back (Revealed track info) */}
-        <div className="flip-card-face flip-card-back flex flex-col items-center rounded-3xl border border-white/15 bg-gradient-to-b from-[#251A44] to-[#140E26] p-5 text-center shadow-2xl">
+        <div className="reveal-card-surface flip-card-face flip-card-back flex flex-col items-center rounded-3xl border p-5 text-center shadow-2xl">
           <div className="flex w-full items-center gap-4 text-left">
             {track.albumArtUrl ? (
               <img
@@ -73,6 +82,38 @@ export function RevealCard({ track, flippedInitially = true }: RevealCardProps) 
               )}
             </div>
           </div>
+
+          {onTogglePlay && (
+            <button
+              type="button"
+              disabled={isAudioLoading}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePlay();
+              }}
+              className={`mt-3 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-extrabold transition active:scale-95 disabled:opacity-60 ${
+                isPlaying
+                  ? 'border-[#1DB954]/60 bg-[#1DB954]/20 text-[#1DB954]'
+                  : 'border-white/20 bg-white/10 text-white'
+              }`}
+            >
+              {isAudioLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Play className="h-3.5 w-3.5 fill-current" />
+              )}
+              <span>{isPlaying ? 'Szünet' : 'Dal lejátszása'}</span>
+              {isPlaying && (
+                <span className="flex h-3 items-end gap-0.5">
+                  <span className="animate-eq-1 h-full w-0.5 rounded-full bg-[#1DB954]" />
+                  <span className="animate-eq-2 h-full w-0.5 rounded-full bg-[#1DB954]" />
+                  <span className="animate-eq-3 h-full w-0.5 rounded-full bg-[#1DB954]" />
+                </span>
+              )}
+            </button>
+          )}
 
           {compilationHint && (
             <div className="mt-3 w-full rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">

@@ -18,7 +18,9 @@ import type {
   GameSettings,
   GameState,
   PlayerSetupInput,
+  StealTimerSeconds,
   Track,
+  TurnTimerSeconds,
 } from '../types/game';
 import type {
   ClientAction,
@@ -28,9 +30,10 @@ import type {
   PlaybackCommand,
   PlaybackMirror,
   PublicGameState,
+  ReactionEvent,
   RoomMember,
 } from './protocol';
-import { sanitizeGameStateForClients } from './protocol';
+import { REACTION_EMOJIS, sanitizeGameStateForClients } from './protocol';
 import type { HostRoomSnapshot } from '../services/storage';
 import type { RoomTransport } from './transport';
 
@@ -53,6 +56,7 @@ export interface HostControllerOptions {
   playbackHandlers: HostPlaybackHandlers;
   onLobbyChange: (lobby: LobbyState) => void;
   onPublicStateChange: (state: PublicGameState | null) => void;
+  onReaction?: (reaction: ReactionEvent) => void;
   onErrorToast?: (msg: string) => void;
   restoredSnapshot?: HostRoomSnapshot;
   onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
@@ -78,6 +82,7 @@ export class HostSessionController {
   private readonly playbackHandlers: HostPlaybackHandlers;
   private readonly onLobbyChange: (lobby: LobbyState) => void;
   private readonly onPublicStateChange: (state: PublicGameState | null) => void;
+  private readonly onReaction?: (reaction: ReactionEvent) => void;
   private readonly onErrorToast?: (msg: string) => void;
   private readonly onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
 
@@ -89,6 +94,10 @@ export class HostSessionController {
   private stealPassPlayerIds = new Set<string>();
   private stealEnteredAt = 0;
   private pendingJoinRequests = new Map<string, PendingJoinRequest>();
+  private lastReactionAtByClient = new Map<string, number>();
+  private phaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private phaseDeadlineAt: number | null = null;
+  private phaseTotalMs: number | null = null;
   private playback: PlaybackMirror = {
     isPlaying: false,
     isLoading: false,
@@ -106,6 +115,7 @@ export class HostSessionController {
     this.tracks = opts.tracks;
     this.onLobbyChange = opts.onLobbyChange;
     this.onPublicStateChange = opts.onPublicStateChange;
+    this.onReaction = opts.onReaction;
     this.onErrorToast = opts.onErrorToast;
     this.onPersistSnapshot = opts.onPersistSnapshot;
 
@@ -226,6 +236,10 @@ export class HostSessionController {
     const connectedIds = new Set(
       this.members.filter((m) => m.connected).map((m) => m.clientId)
     );
+    const timerRemainingMs =
+      this.phaseDeadlineAt !== null
+        ? Math.max(0, this.phaseDeadlineAt - Date.now())
+        : null;
     return sanitizeGameStateForClients(this.gameState, {
       roomCode: this.roomCode,
       hostClientId: this.hostClientId,
@@ -233,6 +247,8 @@ export class HostSessionController {
       stealPassPlayerIds: Array.from(this.stealPassPlayerIds),
       playback: this.playback,
       pendingJoinRequests: Array.from(this.pendingJoinRequests.values()),
+      timerRemainingMs,
+      timerTotalMs: this.phaseTotalMs,
     });
   }
 
@@ -267,6 +283,10 @@ export class HostSessionController {
     theme?: AppThemeId;
     allowGuestCustomTheme?: boolean;
     stealBannerText?: string;
+    keepPlayingOnReveal?: boolean;
+    turnTimerSeconds?: TurnTimerSeconds;
+    stealTimerSeconds?: StealTimerSeconds;
+    refundTokenOnSuccessfulSteal?: boolean;
   }): void {
     this.settings = { ...this.settings, ...patch };
     if (this.gameState) {
@@ -274,6 +294,12 @@ export class HostSessionController {
         ...this.gameState,
         settings: { ...this.gameState.settings, ...patch },
       };
+      if (
+        patch.turnTimerSeconds !== undefined ||
+        patch.stealTimerSeconds !== undefined
+      ) {
+        this.schedulePhaseTimerForCurrentState();
+      }
     }
     this.syncAll();
   }
@@ -311,6 +337,7 @@ export class HostSessionController {
     this.stealPassPlayerIds.clear();
     this.stealEnteredAt = 0;
     this.pendingJoinRequests.clear();
+    this.clearPhaseTimer();
     this.playback = { isPlaying: false, isLoading: false, error: null };
     this.syncAll();
   }
@@ -327,6 +354,7 @@ export class HostSessionController {
   async closeRoom(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.clearPhaseTimer();
     this.playbackHandlers.pausePlayback().catch(() => undefined);
     this.broadcast({
       type: 'ROOM_CLOSED',
@@ -335,6 +363,85 @@ export class HostSessionController {
     this.unsubs.forEach((u) => u());
     this.unsubs = [];
     await this.transport.leave();
+  }
+
+  private clearPhaseTimer(): void {
+    if (this.phaseTimer !== null) {
+      clearTimeout(this.phaseTimer);
+      this.phaseTimer = null;
+    }
+    this.phaseDeadlineAt = null;
+    this.phaseTotalMs = null;
+  }
+
+  private schedulePhaseTimerForCurrentState(): void {
+    this.clearPhaseTimer();
+    if (this.closed || !this.gameState) return;
+
+    const { turnPhase, roundNumber, settings } = this.gameState;
+
+    if (turnPhase === 'listening' && (settings.turnTimerSeconds ?? 0) > 0) {
+      const totalMs = settings.turnTimerSeconds! * 1000;
+      this.phaseTotalMs = totalMs;
+      this.phaseDeadlineAt = Date.now() + totalMs;
+
+      this.phaseTimer = setTimeout(() => {
+        if (this.closed || !this.gameState) return;
+        if (
+          this.gameState.turnPhase !== 'listening' ||
+          this.gameState.roundNumber !== roundNumber
+        ) {
+          return;
+        }
+        const active = this.gameState.players[this.gameState.currentPlayerIndex];
+        const middleSlot = Math.floor((active?.timeline.length ?? 0) / 2);
+        const next = confirmPlacement(
+          this.gameState,
+          middleSlot,
+          this.gameState.currentGuess
+        );
+        this.gameState = next;
+        this.stealPassPlayerIds.clear();
+        if (next.turnPhase === 'steal') {
+          this.stealEnteredAt = Date.now();
+          this.schedulePhaseTimerForCurrentState();
+        } else {
+          this.clearPhaseTimer();
+          if (next.settings.keepPlayingOnReveal === false) {
+            this.stopPlaybackQuietly();
+          }
+        }
+        this.broadcast({
+          type: 'ERROR_TOAST',
+          message: '⏰ Lejárt az idő — automatikus beszúrás középre!',
+        });
+        this.onErrorToast?.('⏰ Lejárt az idő — automatikus beszúrás középre!');
+        this.syncGameOnly();
+      }, totalMs + 650);
+      return;
+    }
+
+    if (turnPhase === 'steal' && (settings.stealTimerSeconds ?? 0) > 0) {
+      const totalMs = settings.stealTimerSeconds! * 1000;
+      this.phaseTotalMs = totalMs;
+      this.phaseDeadlineAt = Date.now() + totalMs;
+
+      this.phaseTimer = setTimeout(() => {
+        if (this.closed || !this.gameState) return;
+        if (
+          this.gameState.turnPhase !== 'steal' ||
+          this.gameState.roundNumber !== roundNumber
+        ) {
+          return;
+        }
+        this.clearPhaseTimer();
+        if (this.gameState.settings.keepPlayingOnReveal === false) {
+          this.stopPlaybackQuietly();
+        }
+        this.gameState = revealAndScore(this.gameState);
+        this.syncGameOnly();
+      }, totalMs);
+    }
   }
 
   private sendToPeer(peerId: string, message: HostBroadcast): void {
@@ -567,6 +674,7 @@ export class HostSessionController {
         const next = drawNextTrack(this.gameState);
         this.gameState = next;
         this.stealPassPlayerIds.clear();
+        this.schedulePhaseTimerForCurrentState();
         this.syncGameOnly();
         if (next.currentTrack) {
           const offset = next.settings.startAtMiddle ? 30000 : 0;
@@ -585,7 +693,11 @@ export class HostSessionController {
 
       case 'PLAYBACK_CMD': {
         if (!this.isHostOrActive(action.clientId)) return;
-        if (this.gameState.turnPhase !== 'listening' || !this.gameState.currentTrack) {
+        if (
+          (this.gameState.turnPhase !== 'listening' &&
+            this.gameState.turnPhase !== 'reveal') ||
+          !this.gameState.currentTrack
+        ) {
           return;
         }
         this.executePlaybackCommand(action.command, this.gameState.currentTrack);
@@ -598,6 +710,7 @@ export class HostSessionController {
         const next = skipTrackWithToken(this.gameState);
         if (next === this.gameState) return;
         this.gameState = next;
+        this.schedulePhaseTimerForCurrentState();
         this.syncGameOnly();
         if (next.currentTrack) {
           const offset = next.settings.startAtMiddle ? 30000 : 0;
@@ -625,8 +738,12 @@ export class HostSessionController {
         this.stealPassPlayerIds.clear();
         if (next.turnPhase === 'steal') {
           this.stealEnteredAt = Date.now();
+          this.schedulePhaseTimerForCurrentState();
         } else if (next.turnPhase === 'reveal') {
-          this.stopPlaybackQuietly();
+          this.clearPhaseTimer();
+          if (next.settings.keepPlayingOnReveal === false) {
+            this.stopPlaybackQuietly();
+          }
         }
         this.syncGameOnly();
         return;
@@ -698,7 +815,10 @@ export class HostSessionController {
         ) {
           return;
         }
-        this.stopPlaybackQuietly();
+        this.clearPhaseTimer();
+        if (this.gameState.settings.keepPlayingOnReveal === false) {
+          this.stopPlaybackQuietly();
+        }
         this.gameState = revealAndScore(this.gameState);
         this.syncGameOnly();
         return;
@@ -739,6 +859,8 @@ export class HostSessionController {
           return;
         }
         if (this.gameState.turnPhase !== 'reveal') return;
+        this.clearPhaseTimer();
+        this.stopPlaybackQuietly();
         this.stealPassPlayerIds.clear();
         this.playback = { isPlaying: false, isLoading: false, error: null };
         this.gameState = advanceTurn(this.gameState);
@@ -755,11 +877,41 @@ export class HostSessionController {
           return;
         }
         if (this.gameState.turnPhase === 'gameover') return;
+        this.clearPhaseTimer();
         this.stopPlaybackQuietly();
         this.stealPassPlayerIds.clear();
         this.playback = { isPlaying: false, isLoading: false, error: null };
         this.gameState = forceSkipTurn(this.gameState);
         this.syncGameOnly();
+        return;
+      }
+
+      case 'SEND_REACTION': {
+        if (!(REACTION_EMOJIS as readonly string[]).includes(action.emoji)) {
+          return;
+        }
+        const now = Date.now();
+        const prevAt = this.lastReactionAtByClient.get(action.clientId) ?? 0;
+        if (now - prevAt < 400) return;
+        this.lastReactionAtByClient.set(action.clientId, now);
+
+        const member = this.members.find((m) => m.clientId === action.clientId);
+        const player = this.gameState?.players.find(
+          (p) => p.id === action.clientId
+        );
+        const senderName = player?.name || member?.name || 'Játékos';
+        const senderEmoji = player?.emoji || member?.emoji || '🎧';
+
+        const reaction: ReactionEvent = {
+          id: `rx-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          senderId: action.clientId,
+          senderName,
+          senderEmoji,
+          emoji: action.emoji,
+          createdAt: now,
+        };
+        this.onReaction?.(reaction);
+        this.broadcast({ type: 'REACTION_EVENT', reaction });
         return;
       }
 

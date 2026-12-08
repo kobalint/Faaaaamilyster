@@ -8,7 +8,9 @@ import type {
   PlayerSetupInput,
   SpotifyDevice,
   SpotifyUser,
+  StealTimerSeconds,
   Track,
+  TurnTimerSeconds,
 } from './types/game';
 import { getThemeMeta, normalizeThemeId, resolveStealBannerText } from './theme/themes';
 import { createGame } from './game/engine';
@@ -21,6 +23,7 @@ import {
   generateRoomCode,
   type LobbyState,
   type PublicGameState,
+  type ReactionEvent,
 } from './multiplayer/protocol';
 import { createTrysteroTransport } from './multiplayer/transport';
 import { fetchCurrentUser } from './services/spotifyApi';
@@ -54,6 +57,7 @@ import {
   type HostRoomSnapshot,
 } from './services/storage';
 import { startDemoSynthGroove, stopDemoSynthGroove } from './utils/soundEffects';
+import { useScreenWakeLock } from './utils/wakeLock';
 import { DevicePicker } from './components/DevicePicker';
 import { DjModeScreen } from './components/DjModeScreen';
 import { GameScreen } from './components/GameScreen';
@@ -113,12 +117,16 @@ export function App() {
     theme: appPrefs.theme,
     allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
     stealBannerText: resolveStealBannerText(appPrefs.stealBannerText),
+    keepPlayingOnReveal: appPrefs.keepPlayingOnReveal,
+    turnTimerSeconds: appPrefs.turnTimerSeconds,
+    stealTimerSeconds: appPrefs.stealTimerSeconds,
   });
   const preferredDeviceRef = useRef(preferredDeviceId);
   preferredDeviceRef.current = preferredDeviceId;
 
   const [mpLobby, setMpLobby] = useState<LobbyState | null>(null);
   const [mpPublicState, setMpPublicState] = useState<PublicGameState | null>(null);
+  const [mpReactions, setMpReactions] = useState<ReactionEvent[]>([]);
   const [savedRoomSession, setSavedRoomSession] =
     useState<ActiveRoomSession | null>(() => getActiveRoomSession());
   const [mpGuestStatus, setMpGuestStatus] = useState<
@@ -137,6 +145,17 @@ export function App() {
       setMpErrorToast((prev) => (prev === msg ? null : prev));
     }, 3500);
   }, []);
+
+  const handleIncomingReaction = useCallback((reaction: ReactionEvent) => {
+    setMpReactions((prev) => [...prev.slice(-11), reaction]);
+    window.setTimeout(() => {
+      setMpReactions((prev) => prev.filter((item) => item.id !== reaction.id));
+    }, 2800);
+  }, []);
+
+  useScreenWakeLock(
+    view.name !== 'home' || Boolean(mpPublicState || mpLobby)
+  );
 
   const teardownMultiplayer = useCallback(async () => {
     stopDemoSynthGroove();
@@ -157,6 +176,7 @@ export function App() {
     }
     setMpLobby(null);
     setMpPublicState(null);
+    setMpReactions([]);
     setMpGuestStatus('idle');
     setMpPendingApprovalMsg(null);
     setMpErrorToast(null);
@@ -338,6 +358,9 @@ export function App() {
     theme: appPrefs.theme,
     allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
     stealBannerText: appPrefs.stealBannerText,
+    keepPlayingOnReveal: appPrefs.keepPlayingOnReveal,
+    turnTimerSeconds: appPrefs.turnTimerSeconds,
+    stealTimerSeconds: appPrefs.stealTimerSeconds,
   };
 
   const isGuestInRoom =
@@ -376,6 +399,9 @@ export function App() {
       theme: AppThemeId;
       allowGuestCustomTheme: boolean;
       stealBannerText: string;
+      keepPlayingOnReveal: boolean;
+      turnTimerSeconds: TurnTimerSeconds;
+      stealTimerSeconds: StealTimerSeconds;
     }>
   ) => {
     const next = updateAppPrefs(patch);
@@ -386,6 +412,7 @@ export function App() {
         ? { stealBannerText: resolveStealBannerText(patch.stealBannerText) }
         : {}),
     };
+    mpSettingsRef.current = { ...mpSettingsRef.current, ...normalizedPatch };
     hostControllerRef.current?.updateRoomPreferences(normalizedPatch);
     if (activeGame) {
       updateGameState({
@@ -436,6 +463,9 @@ export function App() {
             theme: appPrefs.theme,
             allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
             stealBannerText: resolveStealBannerText(appPrefs.stealBannerText),
+            keepPlayingOnReveal: appPrefs.keepPlayingOnReveal,
+            turnTimerSeconds: appPrefs.turnTimerSeconds,
+            stealTimerSeconds: appPrefs.stealTimerSeconds,
           };
       mpSettingsRef.current = initialSettings;
 
@@ -458,6 +488,11 @@ export function App() {
               return;
             }
             await playTrack(track.uri, preferredDeviceRef.current, offsetMs);
+            const fallbackId = getAppPrefs().preferredDeviceId;
+            if (fallbackId && fallbackId !== preferredDeviceRef.current) {
+              preferredDeviceRef.current = fallbackId;
+              setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
+            }
             mpPlaybackPlayingRef.current = true;
           },
           togglePlay: async (track) => {
@@ -484,6 +519,11 @@ export function App() {
                   mpSettingsRef.current.startAtMiddle ? 30000 : 0
                 );
               }
+              const fallbackId = getAppPrefs().preferredDeviceId;
+              if (fallbackId && fallbackId !== preferredDeviceRef.current) {
+                preferredDeviceRef.current = fallbackId;
+                setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
+              }
               mpPlaybackPlayingRef.current = true;
             }
           },
@@ -494,6 +534,11 @@ export function App() {
               return;
             }
             await playTrack(track.uri, preferredDeviceRef.current, 0);
+            const fallbackId = getAppPrefs().preferredDeviceId;
+            if (fallbackId && fallbackId !== preferredDeviceRef.current) {
+              preferredDeviceRef.current = fallbackId;
+              setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
+            }
             mpPlaybackPlayingRef.current = true;
           },
           seekDelta: async (deltaMs) => {
@@ -524,6 +569,7 @@ export function App() {
             setView({ name: 'mp-game', role: 'host' });
           }
         },
+        onReaction: handleIncomingReaction,
         onErrorToast: showTimedToast,
       });
 
@@ -538,7 +584,7 @@ export function App() {
         setView({ name: 'mp-host-lobby', roomCode });
       }
     },
-    [myClientId, mpProfile, spotifyUser, showTimedToast]
+    [myClientId, mpProfile, spotifyUser, showTimedToast, handleIncomingReaction]
   );
 
   const handleStartMultiplayerHost = async () => {
@@ -576,6 +622,7 @@ export function App() {
       },
       onConnectionChange: (status) => setMpGuestStatus(status),
       onJoinPending: (message) => setMpPendingApprovalMsg(message),
+      onReaction: handleIncomingReaction,
       onErrorToast: showTimedToast,
       onRoomClosed: (reason) => {
         showTimedToast(reason);
@@ -802,6 +849,7 @@ export function App() {
           }
           effectiveTheme={effectiveTheme}
           errorToast={mpErrorToast}
+          reactions={mpReactions}
           onAction={(action) => {
             if (view.role === 'host') {
               hostControllerRef.current?.dispatchLocalAction(action);
@@ -854,6 +902,9 @@ export function App() {
         effectiveTheme={effectiveTheme}
         allowGuestCustomTheme={appPrefs.allowGuestCustomTheme}
         stealBannerText={appPrefs.stealBannerText}
+        keepPlayingOnReveal={appPrefs.keepPlayingOnReveal}
+        turnTimerSeconds={appPrefs.turnTimerSeconds}
+        stealTimerSeconds={appPrefs.stealTimerSeconds}
         sfxMuted={sfxMuted}
         isGuestInRoom={isGuestInRoom}
         roomHostThemeId={
@@ -870,6 +921,15 @@ export function App() {
         }
         onChangeStealBannerText={(text) =>
           handleUpdateRoomPrefs({ stealBannerText: text })
+        }
+        onToggleKeepPlayingOnReveal={(keepPlaying) =>
+          handleUpdateRoomPrefs({ keepPlayingOnReveal: keepPlaying })
+        }
+        onChangeTurnTimerSeconds={(sec) =>
+          handleUpdateRoomPrefs({ turnTimerSeconds: sec })
+        }
+        onChangeStealTimerSeconds={(sec) =>
+          handleUpdateRoomPrefs({ stealTimerSeconds: sec })
         }
         onToggleSfx={handleToggleSfx}
         onClose={() => setShowSettingsModal(false)}

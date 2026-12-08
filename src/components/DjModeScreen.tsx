@@ -82,6 +82,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
       setIsLoading(true);
       try {
         await playTrack(track.uri, preferredDeviceId, offsetMs);
+        const refreshedDevice = getAppPrefs().preferredDeviceId;
+        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
+          setPreferredDeviceId(refreshedDevice);
+        }
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -147,6 +151,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         setIsPlaying(false);
       } else {
         await resumePlayback(preferredDeviceId);
+        const refreshedDevice = getAppPrefs().preferredDeviceId;
+        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
+          setPreferredDeviceId(refreshedDevice);
+        }
         setIsPlaying(true);
       }
     } catch {

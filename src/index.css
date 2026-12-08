@@ -413,6 +413,68 @@ body {
   animation: turn-border-loop-santa 1.5s ease-in-out infinite;
 }
 
+/* === Theme-aware Card Surfaces (Timeline & RevealCard) === */
+.timeline-card-surface {
+  background: linear-gradient(180deg, #231842 0%, #17102c 100%);
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.reveal-card-surface {
+  background: linear-gradient(180deg, #251a44 0%, #140e26 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme="grinch"] .timeline-card-surface {
+  background: linear-gradient(180deg, #15452a 0%, #0b2918 100%);
+  border-color: rgba(118, 255, 3, 0.28);
+}
+
+:root[data-theme="grinch"] .reveal-card-surface {
+  background: linear-gradient(180deg, #16482b 0%, #0b2617 100%);
+  border-color: rgba(118, 255, 3, 0.35);
+}
+
+:root[data-theme="grinch"] .timeline-scroll::-webkit-scrollbar-thumb {
+  background: rgba(118, 255, 3, 0.45);
+}
+
+:root[data-theme="santa"] .timeline-card-surface {
+  background: linear-gradient(180deg, #4b1526 0%, #2b0b15 100%);
+  border-color: rgba(250, 204, 21, 0.3);
+}
+
+:root[data-theme="santa"] .reveal-card-surface {
+  background: linear-gradient(180deg, #4d1627 0%, #2a0b15 100%);
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+:root[data-theme="santa"] .timeline-scroll::-webkit-scrollbar-thumb {
+  background: rgba(250, 204, 21, 0.5);
+}
+
+@keyframes reaction-float-up {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.5);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -32px) scale(1.12);
+  }
+  75% {
+    opacity: 0.95;
+    transform: translate(-50%, -220px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -320px) scale(0.85);
+  }
+}
+
+.animate-reaction-float-up {
+  animation: reaction-float-up 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-turn-screen-flash,
   .animate-turn-marquee,
@@ -420,13 +482,15 @@ body {
   .animate-turn-avatar-hop,
   .animate-turn-screen-slide-in,
   .animate-steal-pop-in,
-  .animate-theme-float {
+  .animate-theme-float,
+  .animate-reaction-float-up {
     animation: none;
   }
 
   .animate-turn-screen-flash,
   .animate-steal-pop-in,
-  .animate-theme-float {
+  .animate-theme-float,
+  .animate-reaction-float-up {
     display: none;
   }
 

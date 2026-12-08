@@ -4,10 +4,12 @@ import type {
   Player,
   PlayerSetupInput,
   RevealOutcome,
+  RoundHistoryEntry,
   StealAttempt,
   Track,
   TrackGuess,
 } from '../types/game';
+import { evaluateTrackGuess } from '../utils/guessMatcher';
 import { shuffleArray } from '../utils/shuffle';
 
 export const MAX_TOKENS = 5;
@@ -86,6 +88,7 @@ export function createGame(
     turnPhase: 'ready',
     winnerId: null,
     roundNumber: 1,
+    roundHistory: [],
   };
 }
 
@@ -345,6 +348,18 @@ function evaluateRevealOutcome(
   };
 }
 
+function upsertRoundHistory(
+  history: RoundHistoryEntry[] | undefined,
+  entry: RoundHistoryEntry
+): RoundHistoryEntry[] {
+  const existing = history ?? [];
+  const idx = existing.findIndex((item) => item.roundNumber === entry.roundNumber);
+  if (idx === -1) {
+    return [...existing, entry];
+  }
+  return existing.map((item, i) => (i === idx ? entry : item));
+}
+
 export function revealAndScore(state: GameState): GameState {
   if (
     !state.currentTrack ||
@@ -355,25 +370,77 @@ export function revealAndScore(state: GameState): GameState {
   }
 
   const stealerIds = new Set(state.stealAttempts.map((a) => a.playerId));
-  const playersAfterTokenSpend = state.players.map((p) =>
+  let updatedPlayers = state.players.map((p) =>
     stealerIds.has(p.id) ? { ...p, tokens: Math.max(0, p.tokens - 1) } : p
   );
 
+  const autoGuessResult = state.currentGuess
+    ? evaluateTrackGuess(state.currentGuess, state.currentTrack)
+    : undefined;
+
+  let autoBonusAwarded = false;
+  if (state.settings.enableTokens && autoGuessResult?.bothMatched) {
+    const activeBeforeBonus = updatedPlayers[state.currentPlayerIndex];
+    if (activeBeforeBonus && activeBeforeBonus.tokens < MAX_TOKENS) {
+      updatedPlayers = updatedPlayers.map((p, idx) =>
+        idx === state.currentPlayerIndex
+          ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
+          : p
+      );
+      autoBonusAwarded = true;
+    }
+  }
+
   const evaluated = evaluateRevealOutcome(
-    playersAfterTokenSpend,
+    updatedPlayers,
     state.currentPlayerIndex,
     state.selectedSlotIndex,
     state.stealAttempts,
     state.currentTrack,
     state.discardPile,
-    false
+    autoBonusAwarded
   );
+
+  let finalPlayers = evaluated.players;
+  let stealTokenRefunded = false;
+  if (
+    state.settings.enableTokens &&
+    state.settings.refundTokenOnSuccessfulSteal &&
+    evaluated.outcome.stealerPlayerId
+  ) {
+    const winningStealerId = evaluated.outcome.stealerPlayerId;
+    finalPlayers = finalPlayers.map((p) =>
+      p.id === winningStealerId
+        ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
+        : p
+    );
+    stealTokenRefunded = true;
+  }
+
+  const outcome: RevealOutcome = {
+    ...evaluated.outcome,
+    autoGuessResult,
+    stealTokenRefunded,
+  };
+
+  const activePlayer = finalPlayers[state.currentPlayerIndex];
+  const historyEntry: RoundHistoryEntry = {
+    roundNumber: state.roundNumber,
+    activePlayerId: activePlayer.id,
+    trackId: state.currentTrack.id,
+    activePlayerCorrect: outcome.activePlayerCorrect,
+    stealerPlayerId: outcome.stealerPlayerId,
+    attemptedStealerIds: state.stealAttempts.map((a) => a.playerId),
+    bonusTokenAwarded: outcome.bonusTokenAwarded,
+    artistTitleMatched: Boolean(autoGuessResult?.bothMatched),
+  };
 
   return {
     ...state,
-    players: evaluated.players,
+    players: finalPlayers,
     discardPile: evaluated.discardPile,
-    revealOutcome: evaluated.outcome,
+    revealOutcome: outcome,
+    roundHistory: upsertRoundHistory(state.roundHistory, historyEntry),
     turnPhase: 'reveal',
   };
 }
@@ -400,12 +467,20 @@ export function toggleBonusTokenOnReveal(state: GameState): GameState {
       : p
   );
 
+  const nextBonus = !alreadyAwarded;
+  const nextHistory = (state.roundHistory ?? []).map((entry) =>
+    entry.roundNumber === state.roundNumber
+      ? { ...entry, bonusTokenAwarded: nextBonus }
+      : entry
+  );
+
   return {
     ...state,
     players: nextPlayers,
+    roundHistory: nextHistory,
     revealOutcome: {
       ...state.revealOutcome,
-      bonusTokenAwarded: !alreadyAwarded,
+      bonusTokenAwarded: nextBonus,
     },
   };
 }
@@ -429,11 +504,19 @@ export function overrideCurrentTrackYearOnReveal(
     year: correctedYear,
   };
 
-  // Revert previous card placement from players' timelines and discardPile
-  const revertedPlayers = state.players.map((p) => ({
-    ...p,
-    timeline: p.timeline.filter((t) => t.id !== trackId),
-  }));
+  const prevOutcome = state.revealOutcome;
+
+  // Revert previous card placement AND any previously refunded steal token
+  const revertedPlayers = state.players.map((p) => {
+    const revertedTimeline = p.timeline.filter((t) => t.id !== trackId);
+    const shouldRevertRefund =
+      prevOutcome.stealTokenRefunded && prevOutcome.stealerPlayerId === p.id;
+    return {
+      ...p,
+      timeline: revertedTimeline,
+      tokens: shouldRevertRefund ? Math.max(0, p.tokens - 1) : p.tokens,
+    };
+  });
   const revertedDiscard = state.discardPile.filter((t) => t.id !== trackId);
 
   const evaluated = evaluateRevealOutcome(
@@ -443,15 +526,50 @@ export function overrideCurrentTrackYearOnReveal(
     state.stealAttempts,
     updatedTrack,
     revertedDiscard,
-    state.revealOutcome.bonusTokenAwarded
+    prevOutcome.bonusTokenAwarded
   );
+
+  let finalPlayers = evaluated.players;
+  let stealTokenRefunded = false;
+  if (
+    state.settings.enableTokens &&
+    state.settings.refundTokenOnSuccessfulSteal &&
+    evaluated.outcome.stealerPlayerId
+  ) {
+    const newStealerId = evaluated.outcome.stealerPlayerId;
+    finalPlayers = finalPlayers.map((p) =>
+      p.id === newStealerId
+        ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
+        : p
+    );
+    stealTokenRefunded = true;
+  }
+
+  const outcome: RevealOutcome = {
+    ...evaluated.outcome,
+    autoGuessResult: prevOutcome.autoGuessResult,
+    stealTokenRefunded,
+  };
+
+  const activePlayer = finalPlayers[state.currentPlayerIndex];
+  const historyEntry: RoundHistoryEntry = {
+    roundNumber: state.roundNumber,
+    activePlayerId: activePlayer.id,
+    trackId: updatedTrack.id,
+    activePlayerCorrect: outcome.activePlayerCorrect,
+    stealerPlayerId: outcome.stealerPlayerId,
+    attemptedStealerIds: state.stealAttempts.map((a) => a.playerId),
+    bonusTokenAwarded: outcome.bonusTokenAwarded,
+    artistTitleMatched: Boolean(prevOutcome.autoGuessResult?.bothMatched),
+  };
 
   return {
     ...state,
     currentTrack: updatedTrack,
-    players: evaluated.players,
+    players: finalPlayers,
     discardPile: evaluated.discardPile,
-    revealOutcome: evaluated.outcome,
+    roundHistory: upsertRoundHistory(state.roundHistory, historyEntry),
+    revealOutcome: outcome,
   };
 }
 

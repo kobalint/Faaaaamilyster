@@ -4,6 +4,7 @@ import type {
   ClientAction,
   LobbyState,
   PublicGameState,
+  ReactionEvent,
 } from './protocol';
 import type { RoomTransport } from './transport';
 
@@ -18,6 +19,7 @@ export interface GuestControllerOptions {
   onPublicStateChange: (state: PublicGameState) => void;
   onConnectionChange: (status: GuestConnectionStatus) => void;
   onJoinPending?: (message: string) => void;
+  onReaction?: (reaction: ReactionEvent) => void;
   onErrorToast?: (message: string) => void;
   onRoomClosed?: (reason: string) => void;
 }
@@ -31,6 +33,7 @@ export class GuestSessionController {
   private readonly onPublicStateChange: (state: PublicGameState) => void;
   private readonly onConnectionChange: (status: GuestConnectionStatus) => void;
   private readonly onJoinPending?: (message: string) => void;
+  private readonly onReaction?: (reaction: ReactionEvent) => void;
   private readonly onErrorToast?: (message: string) => void;
   private readonly onRoomClosed?: (reason: string) => void;
 
@@ -41,6 +44,8 @@ export class GuestSessionController {
   private closed = false;
   private unsubs: Array<() => void> = [];
   private retryTimer: number | null = null;
+  private wakeupWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastSyncAt = 0;
   private lifecycleCleanup: Array<() => void> = [];
 
   constructor(opts: GuestControllerOptions) {
@@ -52,6 +57,7 @@ export class GuestSessionController {
     this.onPublicStateChange = opts.onPublicStateChange;
     this.onConnectionChange = opts.onConnectionChange;
     this.onJoinPending = opts.onJoinPending;
+    this.onReaction = opts.onReaction;
     this.onErrorToast = opts.onErrorToast;
     this.onRoomClosed = opts.onRoomClosed;
 
@@ -95,6 +101,7 @@ export class GuestSessionController {
     if (this.closed) return;
     this.closed = true;
     this.clearRetryTimer();
+    this.clearWakeupWatchdog();
     this.lifecycleCleanup.forEach((fn) => fn());
     this.lifecycleCleanup = [];
     await this.teardownTransport();
@@ -128,9 +135,15 @@ export class GuestSessionController {
       transport.onMessage((env, fromPeerId) => {
         if (this.closed || env.kind !== 'host') return;
         this.hostPeerId = fromPeerId;
+        this.lastSyncAt = Date.now();
+        this.clearWakeupWatchdog();
 
         const msg = env.message;
         switch (msg.type) {
+          case 'REACTION_EVENT': {
+            this.onReaction?.(msg.reaction);
+            break;
+          }
           case 'LOBBY_SYNC': {
             const amInMembers = msg.lobby.members.some(
               (m) => m.clientId === this.clientId
@@ -252,15 +265,36 @@ export class GuestSessionController {
     }
   }
 
+  private clearWakeupWatchdog(): void {
+    if (this.wakeupWatchdogTimer !== null) {
+      clearTimeout(this.wakeupWatchdogTimer);
+      this.wakeupWatchdogTimer = null;
+    }
+  }
+
+  private handleAppWakeup(): void {
+    if (this.closed || !this.hasJoinedOnce) return;
+    if (!this.hostPeerId) {
+      this.reconnect().catch(() => undefined);
+      return;
+    }
+
+    const wakeupStartedAt = Date.now();
+    this.sendAction({ type: 'REJOIN', clientId: this.clientId });
+    this.clearWakeupWatchdog();
+    this.wakeupWatchdogTimer = setTimeout(() => {
+      if (this.closed) return;
+      if (this.lastSyncAt < wakeupStartedAt) {
+        this.reconnect().catch(() => undefined);
+      }
+    }, 1800);
+  }
+
   private attachLifecycleListeners(): void {
     if (typeof document !== 'undefined') {
       const onVis = () => {
-        if (document.visibilityState === 'visible' && !this.closed && this.hasJoinedOnce) {
-          if (!this.hostPeerId) {
-            this.reconnect().catch(() => undefined);
-          } else {
-            this.sendAction({ type: 'REJOIN', clientId: this.clientId });
-          }
+        if (document.visibilityState === 'visible') {
+          this.handleAppWakeup();
         }
       };
       document.addEventListener('visibilitychange', onVis);
@@ -269,16 +303,24 @@ export class GuestSessionController {
       );
     }
 
+    if (typeof window !== 'undefined') {
+      const onWakeEvent = () => {
+        this.handleAppWakeup();
+      };
+      window.addEventListener('focus', onWakeEvent);
+      window.addEventListener('online', onWakeEvent);
+      this.lifecycleCleanup.push(() => {
+        window.removeEventListener('focus', onWakeEvent);
+        window.removeEventListener('online', onWakeEvent);
+      });
+    }
+
     if (Capacitor.isNativePlatform()) {
       let removed = false;
       let handle: { remove: () => Promise<void> } | null = null;
       CapApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive && !this.closed && this.hasJoinedOnce) {
-          if (!this.hostPeerId) {
-            this.reconnect().catch(() => undefined);
-          } else {
-            this.sendAction({ type: 'REJOIN', clientId: this.clientId });
-          }
+        if (isActive) {
+          this.handleAppWakeup();
         }
       }).then((listener) => {
         if (removed) {

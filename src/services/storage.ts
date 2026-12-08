@@ -1,4 +1,11 @@
-import type { AppThemeId, GameSettings, GameState, Track } from '../types/game';
+import type {
+  AppThemeId,
+  GameSettings,
+  GameState,
+  StealTimerSeconds,
+  Track,
+  TurnTimerSeconds,
+} from '../types/game';
 import type { RoomMember } from '../multiplayer/protocol';
 import { DEFAULT_STEAL_BANNER_TEXT, normalizeThemeId } from '../theme/themes';
 
@@ -19,6 +26,9 @@ export interface AppPrefs {
   theme: AppThemeId;
   allowGuestCustomTheme: boolean;
   stealBannerText: string;
+  keepPlayingOnReveal: boolean;
+  turnTimerSeconds: TurnTimerSeconds;
+  stealTimerSeconds: StealTimerSeconds;
 }
 
 const KEYS = {
@@ -164,15 +174,34 @@ export function removeYearOverride(trackId: string): Record<string, number> {
   return next;
 }
 
+const VALID_TURN_TIMERS = new Set<number>([0, 30, 45, 60]);
+const VALID_STEAL_TIMERS = new Set<number>([0, 15, 25]);
+
+function normalizeTurnTimer(v: unknown): TurnTimerSeconds {
+  return typeof v === 'number' && VALID_TURN_TIMERS.has(v)
+    ? (v as TurnTimerSeconds)
+    : 0;
+}
+
+function normalizeStealTimer(v: unknown): StealTimerSeconds {
+  return typeof v === 'number' && VALID_STEAL_TIMERS.has(v)
+    ? (v as StealTimerSeconds)
+    : 0;
+}
+
 export function getAppPrefs(): AppPrefs {
+  const defaults: AppPrefs = {
+    sfxMuted: false,
+    theme: 'neon',
+    allowGuestCustomTheme: false,
+    stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
+    keepPlayingOnReveal: true,
+    turnTimerSeconds: 0,
+    stealTimerSeconds: 0,
+  };
   const raw = safeGet(KEYS.PREFS);
   if (!raw) {
-    return {
-      sfxMuted: false,
-      theme: 'neon',
-      allowGuestCustomTheme: false,
-      stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
-    };
+    return defaults;
   }
   try {
     const parsed = JSON.parse(raw) as Partial<AppPrefs>;
@@ -186,14 +215,15 @@ export function getAppPrefs(): AppPrefs {
         parsed.stealBannerText.trim().length > 0
           ? parsed.stealBannerText.trim()
           : DEFAULT_STEAL_BANNER_TEXT,
+      keepPlayingOnReveal:
+        parsed?.keepPlayingOnReveal === undefined
+          ? true
+          : Boolean(parsed.keepPlayingOnReveal),
+      turnTimerSeconds: normalizeTurnTimer(parsed?.turnTimerSeconds),
+      stealTimerSeconds: normalizeStealTimer(parsed?.stealTimerSeconds),
     };
   } catch {
-    return {
-      sfxMuted: false,
-      theme: 'neon',
-      allowGuestCustomTheme: false,
-      stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
-    };
+    return defaults;
   }
 }
 

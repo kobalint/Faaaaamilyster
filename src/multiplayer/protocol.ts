@@ -4,11 +4,23 @@ import type {
   GameState,
   Player,
   RevealOutcome,
+  RoundHistoryEntry,
   StealAttempt,
   Track,
   TrackGuess,
   TurnPhase,
 } from '../types/game';
+
+export const REACTION_EMOJIS = ['🔥', '😂', '😱', '💃', '😈', '🎅'] as const;
+
+export interface ReactionEvent {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderEmoji: string;
+  emoji: string;
+  createdAt: number;
+}
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -103,6 +115,9 @@ export interface PublicGameState {
   revealOutcome: RevealOutcome | null;
   winnerId: string | null;
   roundNumber: number;
+  roundHistory: RoundHistoryEntry[];
+  timerRemainingMs: number | null;
+  timerTotalMs: number | null;
   playback: PlaybackMirror;
   pendingJoinRequests: PendingJoinRequest[];
 }
@@ -156,12 +171,14 @@ export type ClientAction =
       type: 'REJECT_LATE_JOIN';
       clientId: string;
       targetClientId: string;
-    };
+    }
+  | { type: 'SEND_REACTION'; clientId: string; emoji: string };
 
 export type HostBroadcast =
   | { type: 'LOBBY_SYNC'; lobby: LobbyState }
   | { type: 'GAME_SYNC'; state: PublicGameState }
   | { type: 'JOIN_PENDING'; targetClientId: string; message: string }
+  | { type: 'REACTION_EVENT'; reaction: ReactionEvent }
   | { type: 'ERROR_TOAST'; targetClientId?: string; message: string }
   | { type: 'ROOM_CLOSED'; reason: string };
 
@@ -178,6 +195,8 @@ export function sanitizeGameStateForClients(
     stealPassPlayerIds: string[];
     playback: PlaybackMirror;
     pendingJoinRequests?: PendingJoinRequest[];
+    timerRemainingMs?: number | null;
+    timerTotalMs?: number | null;
   }
 ): PublicGameState {
   const canRevealTrack =
@@ -208,6 +227,9 @@ export function sanitizeGameStateForClients(
     revealOutcome: canRevealTrack ? state.revealOutcome : null,
     winnerId: state.winnerId,
     roundNumber: state.roundNumber,
+    roundHistory: state.roundHistory ?? [],
+    timerRemainingMs: meta.timerRemainingMs ?? null,
+    timerTotalMs: meta.timerTotalMs ?? null,
     playback: meta.playback,
     pendingJoinRequests: meta.pendingJoinRequests ?? [],
   };
