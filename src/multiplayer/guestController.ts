@@ -6,7 +6,7 @@ import type {
   PublicGameState,
   ReactionEvent,
 } from './protocol';
-import type { RoomTransport } from './transport';
+import type { RoomTransport, TransportDiagnostics } from './transport';
 
 export type GuestConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
 
@@ -20,6 +20,7 @@ export interface GuestControllerOptions {
   onConnectionChange: (status: GuestConnectionStatus) => void;
   onJoinPending?: (message: string) => void;
   onReaction?: (reaction: ReactionEvent) => void;
+  onTransportStatus?: (status: TransportDiagnostics) => void;
   onErrorToast?: (message: string) => void;
   onRoomClosed?: (reason: string) => void;
 }
@@ -28,12 +29,13 @@ export class GuestSessionController {
   private readonly roomCode: string;
   private readonly clientId: string;
   private profile: { name: string; emoji: string; color: string };
-  private readonly transportFactory: (roomCode: string) => RoomTransport;
+  private transportFactory: (roomCode: string) => RoomTransport;
   private readonly onLobbyChange: (lobby: LobbyState) => void;
   private readonly onPublicStateChange: (state: PublicGameState) => void;
   private readonly onConnectionChange: (status: GuestConnectionStatus) => void;
   private readonly onJoinPending?: (message: string) => void;
   private readonly onReaction?: (reaction: ReactionEvent) => void;
+  private readonly onTransportStatus?: (status: TransportDiagnostics) => void;
   private readonly onErrorToast?: (message: string) => void;
   private readonly onRoomClosed?: (reason: string) => void;
 
@@ -46,6 +48,8 @@ export class GuestSessionController {
   private retryTimer: number | null = null;
   private wakeupWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSyncAt = 0;
+  private lastReconnectAt = 0;
+  private hiddenAt: number | null = null;
   private lifecycleCleanup: Array<() => void> = [];
 
   constructor(opts: GuestControllerOptions) {
@@ -58,6 +62,7 @@ export class GuestSessionController {
     this.onConnectionChange = opts.onConnectionChange;
     this.onJoinPending = opts.onJoinPending;
     this.onReaction = opts.onReaction;
+    this.onTransportStatus = opts.onTransportStatus;
     this.onErrorToast = opts.onErrorToast;
     this.onRoomClosed = opts.onRoomClosed;
 
@@ -89,12 +94,24 @@ export class GuestSessionController {
     }
   }
 
-  async reconnect(): Promise<void> {
+  async reconnect(manual = false): Promise<void> {
     if (this.closed) return;
+    const now = Date.now();
+    if (!manual && now - this.lastReconnectAt < 8000) {
+      return;
+    }
+    this.lastReconnectAt = now;
     this.onConnectionChange('reconnecting');
     await this.teardownTransport();
     this.hostPeerId = null;
     this.connectTransport();
+  }
+
+  async switchTransportFactory(
+    factory: (roomCode: string) => RoomTransport
+  ): Promise<void> {
+    this.transportFactory = factory;
+    await this.reconnect(true);
   }
 
   async leave(): Promise<void> {
@@ -232,11 +249,15 @@ export class GuestSessionController {
       })
     );
 
-    // Retry handshake a few times in browser environments while WebRTC channels settle
+    if (transport.onStatusChange && this.onTransportStatus) {
+      this.unsubs.push(transport.onStatusChange(this.onTransportStatus));
+    }
+
+    // Retry handshake periodically while channels establish without hammering relays
     if (typeof window !== 'undefined') {
       let attempts = 0;
       this.retryTimer = window.setInterval(() => {
-        if (this.closed || attempts >= 10) {
+        if (this.closed || attempts >= 12) {
           this.clearRetryTimer();
           return;
         }
@@ -244,7 +265,7 @@ export class GuestSessionController {
         if (!this.hostPeerId) {
           sendHandshake();
         }
-      }, 1200);
+      }, 2500);
     }
   }
 
@@ -275,7 +296,7 @@ export class GuestSessionController {
   private handleAppWakeup(): void {
     if (this.closed || !this.hasJoinedOnce) return;
     if (!this.hostPeerId) {
-      this.reconnect().catch(() => undefined);
+      this.reconnect(false).catch(() => undefined);
       return;
     }
 
@@ -285,16 +306,25 @@ export class GuestSessionController {
     this.wakeupWatchdogTimer = setTimeout(() => {
       if (this.closed) return;
       if (this.lastSyncAt < wakeupStartedAt) {
-        this.reconnect().catch(() => undefined);
+        this.reconnect(false).catch(() => undefined);
       }
-    }, 1800);
+    }, 5000);
   }
 
   private attachLifecycleListeners(): void {
     if (typeof document !== 'undefined') {
       const onVis = () => {
+        if (document.visibilityState === 'hidden') {
+          this.hiddenAt = Date.now();
+          return;
+        }
         if (document.visibilityState === 'visible') {
-          this.handleAppWakeup();
+          const hiddenDuration =
+            this.hiddenAt !== null ? Date.now() - this.hiddenAt : 0;
+          this.hiddenAt = null;
+          if (!this.hostPeerId || hiddenDuration >= 2500) {
+            this.handleAppWakeup();
+          }
         }
       };
       document.addEventListener('visibilitychange', onVis);
@@ -304,14 +334,12 @@ export class GuestSessionController {
     }
 
     if (typeof window !== 'undefined') {
-      const onWakeEvent = () => {
+      const onOnline = () => {
         this.handleAppWakeup();
       };
-      window.addEventListener('focus', onWakeEvent);
-      window.addEventListener('online', onWakeEvent);
+      window.addEventListener('online', onOnline);
       this.lifecycleCleanup.push(() => {
-        window.removeEventListener('focus', onWakeEvent);
-        window.removeEventListener('online', onWakeEvent);
+        window.removeEventListener('online', onOnline);
       });
     }
 

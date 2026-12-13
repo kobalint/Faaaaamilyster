@@ -47,7 +47,10 @@ import {
   removeYearOverride,
   saveSharedPlaylistId,
   setYearOverride,
+  type ConnectionMode,
 } from '../services/storage';
+import type { TransportDiagnostics } from '../multiplayer/transport';
+import { ConnectionModePicker } from './ConnectionModePicker';
 import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
 
@@ -68,6 +71,10 @@ interface HostLobbyProps {
     turnTimerSeconds: TurnTimerSeconds;
     stealTimerSeconds: StealTimerSeconds;
   };
+  connectionMode?: ConnectionMode;
+  transportStatus?: TransportDiagnostics | null;
+  cloudflareConfigured?: boolean;
+  onChangeConnectionMode?: (mode: ConnectionMode) => void;
   onMinimizeToHome: () => void;
   onCloseRoom: () => void;
   onOpenSpotifyModal: () => void;
@@ -96,6 +103,10 @@ interface GuestLobbyProps {
   initialProfile: { name: string; emoji: string; color: string };
   lobby: LobbyState | null;
   connectionStatus: GuestConnectionStatus | 'idle';
+  connectionMode?: ConnectionMode;
+  transportStatus?: TransportDiagnostics | null;
+  cloudflareConfigured?: boolean;
+  onChangeConnectionMode?: (mode: ConnectionMode) => void;
   pendingApprovalMessage?: string | null;
   errorMessage: string | null;
   onMinimizeToHome: () => void;
@@ -121,6 +132,10 @@ function HostLobbyView({
   lobby,
   spotifyUser,
   roomPrefs,
+  connectionMode = 'auto',
+  transportStatus = null,
+  cloudflareConfigured = false,
+  onChangeConnectionMode,
   onMinimizeToHome,
   onCloseRoom,
   onOpenSpotifyModal,
@@ -161,7 +176,7 @@ function HostLobbyView({
 
   const hostMember = lobby?.members.find((m) => m.clientId === myClientId);
   const [hostName, setHostName] = useState(hostMember?.name || 'Házigazda');
-  const inviteUrl = buildRoomInviteUrl(roomCode);
+  const inviteUrl = buildRoomInviteUrl(roomCode, connectionMode);
 
   useEffect(() => {
     QRCode.toDataURL(inviteUrl, {
@@ -429,6 +444,18 @@ function HostLobbyView({
               </div>
             )}
           </div>
+
+          {onChangeConnectionMode && (
+            <div className="mt-3.5 border-t border-white/10 pt-3">
+              <ConnectionModePicker
+                mode={connectionMode}
+                onChange={onChangeConnectionMode}
+                status={transportStatus}
+                cloudflareConfigured={cloudflareConfigured}
+                compact
+              />
+            </div>
+          )}
         </section>
 
         {/* Joined Members */}
@@ -887,6 +914,10 @@ function GuestLobbyView({
   initialProfile,
   lobby,
   connectionStatus,
+  connectionMode = 'auto',
+  transportStatus = null,
+  cloudflareConfigured = false,
+  onChangeConnectionMode,
   pendingApprovalMessage,
   errorMessage,
   onMinimizeToHome,
@@ -996,6 +1027,16 @@ function GuestLobbyView({
                 />
               </label>
             </div>
+
+            {onChangeConnectionMode && (
+              <div className="border-t border-white/10 pt-3">
+                <ConnectionModePicker
+                  mode={connectionMode}
+                  onChange={onChangeConnectionMode}
+                  cloudflareConfigured={cloudflareConfigured}
+                />
+              </div>
+            )}
           </div>
 
           {errorMessage && (
@@ -1045,6 +1086,18 @@ function GuestLobbyView({
               Újra
             </button>
           </div>
+
+          {onChangeConnectionMode && (
+            <div className="rounded-2xl border border-white/10 bg-[#1A1230]/80 p-3">
+              <ConnectionModePicker
+                mode={connectionMode}
+                onChange={onChangeConnectionMode}
+                status={transportStatus}
+                cloudflareConfigured={cloudflareConfigured}
+                compact
+              />
+            </div>
+          )}
 
           {errorMessage && (
             <div className="rounded-2xl border border-red-400/40 bg-red-500/15 p-3 text-xs text-red-100">

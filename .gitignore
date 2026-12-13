@@ -1,4 +1,6 @@
 node_modules/
+cloudflare-worker/node_modules/
+cloudflare-worker/.wrangler/
 dist/
 dist-installers/
 *.tsbuildinfo

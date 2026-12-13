@@ -35,7 +35,7 @@ import type {
 } from './protocol';
 import { REACTION_EMOJIS, sanitizeGameStateForClients } from './protocol';
 import type { HostRoomSnapshot } from '../services/storage';
-import type { RoomTransport } from './transport';
+import type { RoomTransport, TransportDiagnostics } from './transport';
 
 export interface HostPlaybackHandlers {
   playTrack: (track: Track, offsetMs: number) => Promise<void>;
@@ -57,6 +57,7 @@ export interface HostControllerOptions {
   onLobbyChange: (lobby: LobbyState) => void;
   onPublicStateChange: (state: PublicGameState | null) => void;
   onReaction?: (reaction: ReactionEvent) => void;
+  onTransportStatus?: (status: TransportDiagnostics) => void;
   onErrorToast?: (msg: string) => void;
   restoredSnapshot?: HostRoomSnapshot;
   onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
@@ -78,11 +79,12 @@ const GUEST_COLORS = [
 export class HostSessionController {
   private readonly roomCode: string;
   private readonly hostClientId: string;
-  private readonly transport: RoomTransport;
+  private transport: RoomTransport;
   private readonly playbackHandlers: HostPlaybackHandlers;
   private readonly onLobbyChange: (lobby: LobbyState) => void;
   private readonly onPublicStateChange: (state: PublicGameState | null) => void;
   private readonly onReaction?: (reaction: ReactionEvent) => void;
+  private readonly onTransportStatus?: (status: TransportDiagnostics) => void;
   private readonly onErrorToast?: (msg: string) => void;
   private readonly onPersistSnapshot?: (snapshot: HostRoomSnapshot) => void;
 
@@ -116,6 +118,7 @@ export class HostSessionController {
     this.onLobbyChange = opts.onLobbyChange;
     this.onPublicStateChange = opts.onPublicStateChange;
     this.onReaction = opts.onReaction;
+    this.onTransportStatus = opts.onTransportStatus;
     this.onErrorToast = opts.onErrorToast;
     this.onPersistSnapshot = opts.onPersistSnapshot;
 
@@ -146,12 +149,22 @@ export class HostSessionController {
       ];
     }
 
+    this.bindTransport(this.transport);
+
+    this.onLobbyChange(this.getLobbyState());
+    if (this.gameState) {
+      this.onPublicStateChange(this.getPublicGameState());
+    }
+    this.persistSnapshot();
+  }
+
+  private bindTransport(transport: RoomTransport): void {
     this.unsubs.push(
-      this.transport.onMessage((env, fromPeerId) => {
+      transport.onMessage((env, fromPeerId) => {
         if (this.closed || env.kind !== 'client') return;
         this.handleClientAction(env.action, fromPeerId);
       }),
-      this.transport.onPeerJoin((peerId) => {
+      transport.onPeerJoin((peerId) => {
         if (this.closed) return;
         // Immediately greet newly joined peer so they discover hostPeerId right away
         if (this.gameState) {
@@ -166,7 +179,7 @@ export class HostSessionController {
           });
         }
       }),
-      this.transport.onPeerLeave((peerId) => {
+      transport.onPeerLeave((peerId) => {
         if (this.closed) return;
         const clientId = this.peerToClient.get(peerId);
         this.peerToClient.delete(peerId);
@@ -188,12 +201,27 @@ export class HostSessionController {
         }
       })
     );
-
-    this.onLobbyChange(this.getLobbyState());
-    if (this.gameState) {
-      this.onPublicStateChange(this.getPublicGameState());
+    if (transport.onStatusChange && this.onTransportStatus) {
+      this.unsubs.push(transport.onStatusChange(this.onTransportStatus));
     }
-    this.persistSnapshot();
+  }
+
+  async replaceTransport(newTransport: RoomTransport): Promise<void> {
+    if (this.closed) {
+      await newTransport.leave();
+      return;
+    }
+    const previous = this.transport;
+    this.unsubs.forEach((u) => u());
+    this.unsubs = [];
+    this.peerToClient.clear();
+    this.members = this.members.map((m) =>
+      m.isHost ? m : { ...m, peerId: null, connected: false }
+    );
+    this.transport = newTransport;
+    this.bindTransport(newTransport);
+    await previous.leave();
+    this.syncAll();
   }
 
   exportSnapshot(): HostRoomSnapshot {

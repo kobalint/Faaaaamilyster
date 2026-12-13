@@ -1,4 +1,4 @@
-const CACHE_NAME = 'faaaaamilyster-shell-v3';
+const CACHE_NAME = 'faaaaamilyster-shell-v4';
 const scopeUrl = (path) => new URL(path, self.registration.scope).href;
 const APP_SHELL = [
   './',

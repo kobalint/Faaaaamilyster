@@ -20,6 +20,8 @@ export interface PkceSession {
   state: string;
 }
 
+export type ConnectionMode = 'auto' | 'cloudflare' | 'p2p';
+
 export interface AppPrefs {
   sfxMuted: boolean;
   preferredDeviceId?: string;
@@ -29,6 +31,8 @@ export interface AppPrefs {
   keepPlayingOnReveal: boolean;
   turnTimerSeconds: TurnTimerSeconds;
   stealTimerSeconds: StealTimerSeconds;
+  connectionMode: ConnectionMode;
+  customCloudflareUrl?: string;
 }
 
 const KEYS = {
@@ -189,6 +193,14 @@ function normalizeStealTimer(v: unknown): StealTimerSeconds {
     : 0;
 }
 
+const VALID_CONNECTION_MODES = new Set<string>(['auto', 'cloudflare', 'p2p']);
+
+export function normalizeConnectionMode(v: unknown): ConnectionMode {
+  return typeof v === 'string' && VALID_CONNECTION_MODES.has(v)
+    ? (v as ConnectionMode)
+    : 'auto';
+}
+
 export function getAppPrefs(): AppPrefs {
   const defaults: AppPrefs = {
     sfxMuted: false,
@@ -198,6 +210,8 @@ export function getAppPrefs(): AppPrefs {
     keepPlayingOnReveal: true,
     turnTimerSeconds: 0,
     stealTimerSeconds: 0,
+    connectionMode: 'auto',
+    customCloudflareUrl: undefined,
   };
   const raw = safeGet(KEYS.PREFS);
   if (!raw) {
@@ -205,6 +219,11 @@ export function getAppPrefs(): AppPrefs {
   }
   try {
     const parsed = JSON.parse(raw) as Partial<AppPrefs>;
+    const customUrl =
+      typeof parsed?.customCloudflareUrl === 'string' &&
+      parsed.customCloudflareUrl.trim().length > 0
+        ? parsed.customCloudflareUrl.trim()
+        : undefined;
     return {
       sfxMuted: Boolean(parsed?.sfxMuted),
       preferredDeviceId: parsed?.preferredDeviceId,
@@ -221,6 +240,8 @@ export function getAppPrefs(): AppPrefs {
           : Boolean(parsed.keepPlayingOnReveal),
       turnTimerSeconds: normalizeTurnTimer(parsed?.turnTimerSeconds),
       stealTimerSeconds: normalizeStealTimer(parsed?.stealTimerSeconds),
+      connectionMode: normalizeConnectionMode(parsed?.connectionMode),
+      customCloudflareUrl: customUrl,
     };
   } catch {
     return defaults;

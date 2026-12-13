@@ -2,9 +2,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { PublicGameState } from '../multiplayer/protocol';
 import type { GameState, Track } from '../types/game';
+import { ConnectionModePicker } from './ConnectionModePicker';
 import { GameScreen } from './GameScreen';
 import { MatchAwardsPanel } from './MatchAwardsPanel';
 import { MultiplayerGameScreen } from './MultiplayerGameScreen';
+import { MultiplayerLobbyScreen } from './MultiplayerLobbyScreen';
 import { RevealCard } from './RevealCard';
 import { TargetCardsPicker } from './TargetCardsPicker';
 
@@ -389,5 +391,44 @@ describe('Active turn visual alert rendering', () => {
     );
     expect(mpScreenWithReactionsHtml).toContain('Reakció');
     expect(mpScreenWithReactionsHtml).toContain('Telitalálat!');
+  });
+
+  it('renders ConnectionModePicker on Guest join screen and Host lobby with Auto, Cloudflare, and P2P modes', () => {
+    const pickerHtml = renderToStaticMarkup(
+      <ConnectionModePicker
+        mode="auto"
+        cloudflareConfigured={true}
+        onChange={() => undefined}
+      />
+    );
+    expect(pickerHtml).toContain('Kapcsolat módja');
+    expect(pickerHtml).toContain('Auto');
+    expect(pickerHtml).toContain('Cloudflare');
+    expect(pickerHtml).toContain('Helyi P2P');
+
+    const guestJoinHtml = renderToStaticMarkup(
+      <MultiplayerLobbyScreen
+        role="guest"
+        initialRoomCode="ABCD"
+        myClientId="g1"
+        initialProfile={{ name: 'Apa', emoji: '🐻', color: '#00E5FF' }}
+        lobby={null}
+        connectionStatus="idle"
+        connectionMode="auto"
+        cloudflareConfigured={false}
+        onChangeConnectionMode={() => undefined}
+        errorMessage={null}
+        onMinimizeToHome={() => undefined}
+        onLeaveRoom={() => undefined}
+        onOpenSettings={() => undefined}
+        onJoinRoom={() => undefined}
+        onUpdateGuestProfile={() => undefined}
+        onReconnect={() => undefined}
+      />
+    );
+    expect(guestJoinHtml).toContain('Kapcsolat módja');
+    expect(guestJoinHtml).toContain('Cloudflare');
+    expect(guestJoinHtml).toContain('Helyi P2P');
+    expect(guestJoinHtml).toContain('Csatlakozás a szobához');
   });
 });

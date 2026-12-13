@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import type { ConnectionMode } from '../services/storage';
 import type {
   GameSettings,
   GameState,
@@ -35,8 +36,13 @@ export function generateRoomCode(length = 4): string {
   return code;
 }
 
-export function buildRoomInviteUrl(roomCode: string): string {
+export function buildRoomInviteUrl(
+  roomCode: string,
+  mode?: ConnectionMode
+): string {
   const cleanCode = roomCode.trim().toUpperCase();
+  const modeQuery =
+    mode === 'p2p' || mode === 'cloudflare' ? `&mode=${mode}` : '';
   if (
     !Capacitor.isNativePlatform() &&
     typeof window !== 'undefined' &&
@@ -44,16 +50,16 @@ export function buildRoomInviteUrl(roomCode: string): string {
   ) {
     const rawBase = import.meta.env?.BASE_URL || '/';
     const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-    return `${window.location.origin}${normalizedBase}?room=${cleanCode}`;
+    return `${window.location.origin}${normalizedBase}?room=${cleanCode}${modeQuery}`;
   }
   const publicUrl = (
     import.meta.env?.VITE_PUBLIC_APP_URL as string | undefined
   )?.trim();
   if (publicUrl && /^https?:\/\//i.test(publicUrl)) {
     const cleanBase = publicUrl.endsWith('/') ? publicUrl : `${publicUrl}/`;
-    return `${cleanBase}?room=${cleanCode}`;
+    return `${cleanBase}?room=${cleanCode}${modeQuery}`;
   }
-  return `faaaaamilyster://join?room=${cleanCode}`;
+  return `faaaaamilyster://join?room=${cleanCode}${modeQuery}`;
 }
 
 export interface RoomMember {

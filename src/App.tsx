@@ -25,7 +25,11 @@ import {
   type PublicGameState,
   type ReactionEvent,
 } from './multiplayer/protocol';
-import { createTrysteroTransport } from './multiplayer/transport';
+import {
+  createRoomTransport,
+  getConfiguredCloudflareUrl,
+  type TransportDiagnostics,
+} from './multiplayer/transport';
 import { fetchCurrentUser } from './services/spotifyApi';
 import {
   handleAuthCallbackUrl,
@@ -47,6 +51,7 @@ import {
   getSavedGameState,
   getSavedHostRoomSnapshot,
   getSavedMultiplayerProfile,
+  normalizeConnectionMode,
   saveActiveRoomSession,
   saveGameState,
   saveHostRoomSnapshot,
@@ -54,6 +59,7 @@ import {
   setYearOverride,
   updateAppPrefs,
   type ActiveRoomSession,
+  type ConnectionMode,
   type HostRoomSnapshot,
 } from './services/storage';
 import { startDemoSynthGroove, stopDemoSynthGroove } from './utils/soundEffects';
@@ -126,6 +132,8 @@ export function App() {
 
   const [mpLobby, setMpLobby] = useState<LobbyState | null>(null);
   const [mpPublicState, setMpPublicState] = useState<PublicGameState | null>(null);
+  const [mpTransportStatus, setMpTransportStatus] =
+    useState<TransportDiagnostics | null>(null);
   const [mpReactions, setMpReactions] = useState<ReactionEvent[]>([]);
   const [savedRoomSession, setSavedRoomSession] =
     useState<ActiveRoomSession | null>(() => getActiveRoomSession());
@@ -176,6 +184,7 @@ export function App() {
     }
     setMpLobby(null);
     setMpPublicState(null);
+    setMpTransportStatus(null);
     setMpReactions([]);
     setMpGuestStatus('idle');
     setMpPendingApprovalMsg(null);
@@ -207,6 +216,11 @@ export function App() {
     const url = new URL(window.location.href);
     const appBasePath = import.meta.env.BASE_URL || '/';
     const roomParam = url.searchParams.get('room');
+    const modeParam = url.searchParams.get('mode');
+    if (modeParam && ['auto', 'cloudflare', 'p2p'].includes(modeParam)) {
+      const nextMode = normalizeConnectionMode(modeParam);
+      setAppPrefs(updateAppPrefs({ connectionMode: nextMode }));
+    }
     if (roomParam && /^[a-zA-Z0-9]{4,6}$/.test(roomParam.trim())) {
       window.history.replaceState({}, document.title, appBasePath);
       setView({
@@ -256,6 +270,12 @@ export function App() {
         try {
           const parsed = new URL(event.url);
           const roomCode = parsed.searchParams.get('room');
+          const modeParam = parsed.searchParams.get('mode');
+          if (modeParam && ['auto', 'cloudflare', 'p2p'].includes(modeParam)) {
+            setAppPrefs(
+              updateAppPrefs({ connectionMode: normalizeConnectionMode(modeParam) })
+            );
+          }
           if (parsed.host === 'join' && roomCode) {
             setView({
               name: 'mp-guest-lobby',
@@ -448,6 +468,45 @@ export function App() {
     );
   };
 
+  const cloudflareConfigured = Boolean(
+    getConfiguredCloudflareUrl(appPrefs.customCloudflareUrl)
+  );
+
+  const handleChangeConnectionMode = (nextMode: ConnectionMode) => {
+    const nextPrefs = updateAppPrefs({ connectionMode: nextMode });
+    setAppPrefs(nextPrefs);
+    if (hostControllerRef.current && mpLobby) {
+      hostControllerRef.current
+        .replaceTransport(
+          createRoomTransport(mpLobby.roomCode, {
+            role: 'host',
+            mode: nextMode,
+            customCloudflareUrl: nextPrefs.customCloudflareUrl,
+          })
+        )
+        .catch(() => undefined);
+    }
+    if (guestControllerRef.current) {
+      guestControllerRef.current
+        .switchTransportFactory((code) =>
+          createRoomTransport(code, {
+            role: 'guest',
+            mode: nextMode,
+            customCloudflareUrl: nextPrefs.customCloudflareUrl,
+          })
+        )
+        .catch(() => undefined);
+    }
+  };
+
+  const handleChangeCustomCloudflareUrl = (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    const nextPrefs = updateAppPrefs({
+      customCloudflareUrl: trimmed.length > 0 ? trimmed : undefined,
+    });
+    setAppPrefs(nextPrefs);
+  };
+
   const launchHostController = useCallback(
     (roomCode: string, restoredSnapshot?: HostRoomSnapshot) => {
       const initialSettings: GameSettings = restoredSnapshot
@@ -469,13 +528,18 @@ export function App() {
           };
       mpSettingsRef.current = initialSettings;
 
+      const prefsSnapshot = getAppPrefs();
       const controller = new HostSessionController({
         roomCode,
         hostClientId: myClientId,
         hostProfile: mpProfile,
         settings: initialSettings,
         tracks: restoredSnapshot ? restoredSnapshot.tracks : [],
-        transport: createTrysteroTransport(roomCode),
+        transport: createRoomTransport(roomCode, {
+          role: 'host',
+          mode: prefsSnapshot.connectionMode,
+          customCloudflareUrl: prefsSnapshot.customCloudflareUrl,
+        }),
         restoredSnapshot,
         onPersistSnapshot: (snap) => {
           saveHostRoomSnapshot(snap);
@@ -570,6 +634,7 @@ export function App() {
           }
         },
         onReaction: handleIncomingReaction,
+        onTransportStatus: setMpTransportStatus,
         onErrorToast: showTimedToast,
       });
 
@@ -604,11 +669,17 @@ export function App() {
     saveActiveRoomSession(session);
     setSavedRoomSession(session);
 
+    const prefsSnapshot = getAppPrefs();
     const controller = new GuestSessionController({
       roomCode,
       clientId: myClientId,
       profile,
-      transportFactory: createTrysteroTransport,
+      transportFactory: (code) =>
+        createRoomTransport(code, {
+          role: 'guest',
+          mode: prefsSnapshot.connectionMode,
+          customCloudflareUrl: prefsSnapshot.customCloudflareUrl,
+        }),
       onLobbyChange: (lobby) => {
         setMpPendingApprovalMsg(null);
         setMpLobby(lobby);
@@ -623,6 +694,7 @@ export function App() {
       onConnectionChange: (status) => setMpGuestStatus(status),
       onJoinPending: (message) => setMpPendingApprovalMsg(message),
       onReaction: handleIncomingReaction,
+      onTransportStatus: setMpTransportStatus,
       onErrorToast: showTimedToast,
       onRoomClosed: (reason) => {
         showTimedToast(reason);
@@ -778,6 +850,10 @@ export function App() {
           lobby={mpLobby}
           spotifyUser={spotifyUser}
           roomPrefs={roomPrefs}
+          connectionMode={appPrefs.connectionMode}
+          transportStatus={mpTransportStatus}
+          cloudflareConfigured={cloudflareConfigured}
+          onChangeConnectionMode={handleChangeConnectionMode}
           onMinimizeToHome={() => setView({ name: 'home' })}
           onCloseRoom={() => {
             teardownMultiplayer().then(() => setView({ name: 'home' }));
@@ -815,6 +891,10 @@ export function App() {
           initialProfile={mpProfile}
           lobby={mpLobby}
           connectionStatus={mpGuestStatus}
+          connectionMode={appPrefs.connectionMode}
+          transportStatus={mpTransportStatus}
+          cloudflareConfigured={cloudflareConfigured}
+          onChangeConnectionMode={handleChangeConnectionMode}
           pendingApprovalMessage={mpPendingApprovalMsg}
           errorMessage={mpErrorToast}
           onMinimizeToHome={() => setView({ name: 'home' })}
@@ -830,7 +910,7 @@ export function App() {
             guestControllerRef.current?.updateProfile(patch);
           }}
           onReconnect={() => {
-            guestControllerRef.current?.reconnect();
+            guestControllerRef.current?.reconnect(true);
           }}
         />
       )}
@@ -863,7 +943,7 @@ export function App() {
           onOpenSettings={() => setShowSettingsModal(true)}
           onReconnect={
             view.role === 'guest'
-              ? () => guestControllerRef.current?.reconnect()
+              ? () => guestControllerRef.current?.reconnect(true)
               : undefined
           }
           onPlayAgain={
@@ -905,6 +985,9 @@ export function App() {
         keepPlayingOnReveal={appPrefs.keepPlayingOnReveal}
         turnTimerSeconds={appPrefs.turnTimerSeconds}
         stealTimerSeconds={appPrefs.stealTimerSeconds}
+        connectionMode={appPrefs.connectionMode}
+        customCloudflareUrl={appPrefs.customCloudflareUrl ?? ''}
+        cloudflareConfigured={cloudflareConfigured}
         sfxMuted={sfxMuted}
         isGuestInRoom={isGuestInRoom}
         roomHostThemeId={
@@ -931,6 +1014,8 @@ export function App() {
         onChangeStealTimerSeconds={(sec) =>
           handleUpdateRoomPrefs({ stealTimerSeconds: sec })
         }
+        onChangeConnectionMode={handleChangeConnectionMode}
+        onChangeCustomCloudflareUrl={handleChangeCustomCloudflareUrl}
         onToggleSfx={handleToggleSfx}
         onClose={() => setShowSettingsModal(false)}
       />

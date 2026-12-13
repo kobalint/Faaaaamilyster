@@ -1,10 +1,18 @@
-import { Check, Lock, Music2, Palette, Timer, Users, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Cloud, Lock, Music2, Palette, Timer, Users, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AppThemeId, StealTimerSeconds, TurnTimerSeconds } from '../types/game';
+import {
+  normalizeCloudflareWsUrl,
+  toHealthCheckHttpUrl,
+} from '../multiplayer/cloudflareTransport';
+import { getConfiguredCloudflareUrl } from '../multiplayer/transport';
+import type { ConnectionMode } from '../services/storage';
 import {
   STEAL_TEXT_PRESETS,
   THEMES,
   getThemeMeta,
 } from '../theme/themes';
+import { ConnectionModePicker } from './ConnectionModePicker';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -15,6 +23,9 @@ interface SettingsModalProps {
   keepPlayingOnReveal: boolean;
   turnTimerSeconds: TurnTimerSeconds;
   stealTimerSeconds: StealTimerSeconds;
+  connectionMode?: ConnectionMode;
+  customCloudflareUrl?: string;
+  cloudflareConfigured?: boolean;
   sfxMuted: boolean;
   isGuestInRoom: boolean;
   roomHostThemeId?: AppThemeId;
@@ -25,6 +36,8 @@ interface SettingsModalProps {
   onToggleKeepPlayingOnReveal: (keepPlaying: boolean) => void;
   onChangeTurnTimerSeconds: (sec: TurnTimerSeconds) => void;
   onChangeStealTimerSeconds: (sec: StealTimerSeconds) => void;
+  onChangeConnectionMode?: (mode: ConnectionMode) => void;
+  onChangeCustomCloudflareUrl?: (url: string) => void;
   onToggleSfx: () => void;
   onClose: () => void;
 }
@@ -40,6 +53,9 @@ export function SettingsModal({
   keepPlayingOnReveal,
   turnTimerSeconds,
   stealTimerSeconds,
+  connectionMode = 'auto',
+  customCloudflareUrl = '',
+  cloudflareConfigured = false,
   sfxMuted,
   isGuestInRoom,
   roomHostThemeId,
@@ -50,13 +66,50 @@ export function SettingsModal({
   onToggleKeepPlayingOnReveal,
   onChangeTurnTimerSeconds,
   onChangeStealTimerSeconds,
+  onChangeConnectionMode,
+  onChangeCustomCloudflareUrl,
   onToggleSfx,
   onClose,
 }: SettingsModalProps) {
+  const [healthCheckState, setHealthCheckState] = useState<{
+    status: 'idle' | 'checking' | 'ok' | 'error';
+    message: string;
+  }>({ status: 'idle', message: '' });
+
   if (!isOpen) return null;
 
   const hostThemeMeta = roomHostThemeId ? getThemeMeta(roomHostThemeId) : null;
   const guestLockedByHost = isGuestInRoom && !roomAllowsGuestTheme;
+  const effectiveCfDefault = getConfiguredCloudflareUrl();
+
+  const handleTestCloudflare = async () => {
+    const candidate = normalizeCloudflareWsUrl(
+      customCloudflareUrl || effectiveCfDefault || ''
+    );
+    if (!candidate) {
+      setHealthCheckState({
+        status: 'error',
+        message: 'Adj meg egy érvényes wss:// vagy https:// címet!',
+      });
+      return;
+    }
+    setHealthCheckState({ status: 'checking', message: 'Ellenőrzés...' });
+    try {
+      const res = await fetch(toHealthCheckHttpUrl(candidate));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { ok?: boolean };
+      if (!data?.ok) throw new Error('Hibás válasz');
+      setHealthCheckState({
+        status: 'ok',
+        message: '✓ Cloudflare szoba-szerver elérhető és működik!',
+      });
+    } catch {
+      setHealthCheckState({
+        status: 'error',
+        message: '✗ Nem érhető el a Worker (/health nem válaszolt).',
+      });
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-4 backdrop-blur-sm sm:items-center">
@@ -300,7 +353,69 @@ export function SettingsModal({
           </section>
         )}
 
-        {/* 3. Sound Effects */}
+        {/* 3. Multiplayer Connection (Cloudflare / P2P) */}
+        {onChangeConnectionMode && (
+          <section className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-[#0E0A1A]/75 p-4">
+            <p className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+              <Cloud className="h-3.5 w-3.5 text-[#00E5FF]" />
+              Többtelefonos kapcsolat (Cloudflare / P2P)
+            </p>
+            <ConnectionModePicker
+              mode={connectionMode}
+              onChange={onChangeConnectionMode}
+              cloudflareConfigured={cloudflareConfigured}
+              compact
+            />
+
+            {onChangeCustomCloudflareUrl && (
+              <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                <label className="block">
+                  <span className="text-[11px] font-bold text-white/75">
+                    Saját Cloudflare Worker URL (opcionális)
+                  </span>
+                  <input
+                    type="url"
+                    value={customCloudflareUrl}
+                    onChange={(e) => {
+                      setHealthCheckState({ status: 'idle', message: '' });
+                      onChangeCustomCloudflareUrl(e.target.value);
+                    }}
+                    placeholder={
+                      effectiveCfDefault ||
+                      'wss://faaaaamilyster-relay.faaaaamilyster-relay.workers.dev'
+                    }
+                    className="mt-1 w-full rounded-xl border border-white/15 bg-[#1A1230] px-3 py-2 text-xs text-white placeholder:text-white/35 focus:border-[#00E5FF] focus:outline-none"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleTestCloudflare}
+                    disabled={healthCheckState.status === 'checking'}
+                    className="rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-3 py-1.5 text-[11px] font-extrabold text-cyan-200 active:scale-95 disabled:opacity-50"
+                  >
+                    {healthCheckState.status === 'checking'
+                      ? 'Tesztelés...'
+                      : 'Kapcsolat tesztelése'}
+                  </button>
+                  {healthCheckState.message && (
+                    <span
+                      className={`text-[11px] font-bold ${
+                        healthCheckState.status === 'ok'
+                          ? 'text-emerald-300'
+                          : 'text-rose-300'
+                      }`}
+                    >
+                      {healthCheckState.message}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 4. Sound Effects */}
         <section className="mt-4 flex items-center justify-between rounded-2xl border border-white/10 bg-[#0E0A1A]/75 p-4">
           <div className="flex items-center gap-2.5">
             {sfxMuted ? (
