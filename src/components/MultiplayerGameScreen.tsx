@@ -84,6 +84,8 @@ export function MultiplayerGameScreen({
   const [pendingSlotIndex, setPendingSlotIndex] = useState<number | null>(null);
   const [guessArtist, setGuessArtist] = useState('');
   const [guessTitle, setGuessTitle] = useState('');
+  const [guessSaved, setGuessSaved] = useState(false);
+  const guessDebounceRef = useRef<number | null>(null);
   const [viewMode, setViewMode] = useState<'active' | 'mine'>('active');
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [editingYear, setEditingYear] = useState(false);
@@ -98,6 +100,9 @@ export function MultiplayerGameScreen({
   const isMyTurn = activePlayer?.id === myClientId;
   const canControlTurn = isMyTurn || isHost;
   const isDemo = publicState.settings.isDemoMode;
+  const allowEveryoneGuess = Boolean(
+    publicState.settings.allowEveryoneGuess && publicState.settings.enableTokens
+  );
   const stealLabel = resolveStealBannerText(publicState.settings.stealBannerText);
   const maxStarterCards = Math.max(0, publicState.settings.targetCards - 1);
   const minPlayerCards = publicState.players.reduce(
@@ -131,17 +136,73 @@ export function MultiplayerGameScreen({
     }
   }, [isMyTurn, publicState.turnPhase, currentTurnKey]);
 
+  // Cleanup debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (guessDebounceRef.current !== null) {
+        window.clearTimeout(guessDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleGuessSync = (nextArtist: string, nextTitle: string) => {
+    if (!allowEveryoneGuess || !myPlayer) return;
+    setGuessSaved(false);
+    if (guessDebounceRef.current !== null) {
+      window.clearTimeout(guessDebounceRef.current);
+    }
+    guessDebounceRef.current = window.setTimeout(() => {
+      guessDebounceRef.current = null;
+      onAction({
+        type: 'SUBMIT_PLAYER_GUESS',
+        clientId: myClientId,
+        guess: { artist: nextArtist.trim(), title: nextTitle.trim() },
+      });
+      if (nextArtist.trim() || nextTitle.trim()) {
+        setGuessSaved(true);
+      }
+    }, 500);
+  };
+
+  const handleSaveGuessNow = () => {
+    if (!allowEveryoneGuess || !myPlayer) return;
+    if (guessDebounceRef.current !== null) {
+      window.clearTimeout(guessDebounceRef.current);
+      guessDebounceRef.current = null;
+    }
+    impactLight();
+    onAction({
+      type: 'SUBMIT_PLAYER_GUESS',
+      clientId: myClientId,
+      guess: { artist: guessArtist.trim(), title: guessTitle.trim() },
+    });
+    setGuessSaved(Boolean(guessArtist.trim() || guessTitle.trim()));
+  };
+
   // Reset local pending slot on turn/phase change and trigger synced SFX & haptics
   useEffect(() => {
     const prevPhase = prevPhaseRef.current;
     const prevRound = prevRoundRef.current;
 
     if (prevRound !== publicState.roundNumber || publicState.turnPhase === 'ready') {
+      if (guessDebounceRef.current !== null) {
+        window.clearTimeout(guessDebounceRef.current);
+        guessDebounceRef.current = null;
+      }
       setPendingSlotIndex(null);
       setGuessArtist('');
       setGuessTitle('');
+      setGuessSaved(false);
       setEditingYear(false);
       setViewMode('active');
+    } else if (
+      publicState.turnPhase === 'reveal' ||
+      publicState.turnPhase === 'gameover'
+    ) {
+      if (guessDebounceRef.current !== null) {
+        window.clearTimeout(guessDebounceRef.current);
+        guessDebounceRef.current = null;
+      }
     }
 
     if (prevPhase !== publicState.turnPhase) {
@@ -885,15 +946,26 @@ export function MultiplayerGameScreen({
                 </div>
 
                 <div className="space-y-1.5 rounded-2xl border border-white/10 bg-[#1A1230]/80 p-2.5">
-                  <p className="text-[11px] font-bold text-white/65">
-                    Bónusz tipp (opcionális, +1 🪙 ha mindkettő jó):
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold text-white/65">
+                      Bónusz tipp (opcionális, +1 🪙 ha mindkettő jó):
+                    </p>
+                    {allowEveryoneGuess && (
+                      <span className="text-[10px] font-bold text-[#1DB954]">
+                        ✍️ {publicState.submittedGuessPlayerIds.length}/
+                        {publicState.players.length}
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={guessArtist}
                       maxLength={50}
-                      onChange={(e) => setGuessArtist(e.target.value)}
+                      onChange={(e) => {
+                        setGuessArtist(e.target.value);
+                        scheduleGuessSync(e.target.value, guessTitle);
+                      }}
                       placeholder="Előadó..."
                       className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
                     />
@@ -901,7 +973,10 @@ export function MultiplayerGameScreen({
                       type="text"
                       value={guessTitle}
                       maxLength={60}
-                      onChange={(e) => setGuessTitle(e.target.value)}
+                      onChange={(e) => {
+                        setGuessTitle(e.target.value);
+                        scheduleGuessSync(guessArtist, e.target.value);
+                      }}
                       placeholder="Dal címe..."
                       className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
                     />
@@ -943,6 +1018,55 @@ export function MultiplayerGameScreen({
                 <div className="rounded-2xl border border-white/10 bg-[#1A1230] px-4 py-3 text-center text-xs font-semibold text-white/80">
                   ⏳ {activePlayer.emoji} <strong>{activePlayer.name}</strong> hallgatja a dalt és gondolkodik a helyén...
                 </div>
+                {allowEveryoneGuess && myPlayer && (
+                  <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/90 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-extrabold text-[#FFB800]">
+                        ✍️ Mindenki tippelhet! (+1 🪙)
+                      </p>
+                      <span className="text-[10px] font-bold text-white/65">
+                        {publicState.submittedGuessPlayerIds.length}/
+                        {publicState.players.length} tippelt
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={guessArtist}
+                        maxLength={50}
+                        onChange={(e) => {
+                          setGuessArtist(e.target.value);
+                          scheduleGuessSync(e.target.value, guessTitle);
+                        }}
+                        placeholder="Előadó..."
+                        className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={guessTitle}
+                        maxLength={60}
+                        onChange={(e) => {
+                          setGuessTitle(e.target.value);
+                          scheduleGuessSync(guessArtist, e.target.value);
+                        }}
+                        placeholder="Dal címe..."
+                        className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveGuessNow}
+                      className={`flex w-full items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-extrabold transition ${
+                        guessSaved
+                          ? 'bg-[#1DB954]/20 text-[#1DB954]'
+                          : 'bg-[#FFB800]/20 text-[#FFB800]'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {guessSaved ? 'Tipp mentve ✓' : 'Tipp mentése'}
+                    </button>
+                  </div>
+                )}
                 <Timeline
                   timeline={
                     viewMode === 'mine' && myPlayer
@@ -1011,6 +1135,56 @@ export function MultiplayerGameScreen({
                 });
               }}
             />
+
+            {!isMyTurn && allowEveryoneGuess && myPlayer && (
+              <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/90 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold text-[#FFB800]">
+                    ✍️ Tipp módosítása / beküldése:
+                  </p>
+                  <span className="text-[10px] font-bold text-white/65">
+                    {publicState.submittedGuessPlayerIds.length}/
+                    {publicState.players.length} tippelt
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={guessArtist}
+                    maxLength={50}
+                    onChange={(e) => {
+                      setGuessArtist(e.target.value);
+                      scheduleGuessSync(e.target.value, guessTitle);
+                    }}
+                    placeholder="Előadó..."
+                    className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={guessTitle}
+                    maxLength={60}
+                    onChange={(e) => {
+                      setGuessTitle(e.target.value);
+                      scheduleGuessSync(guessArtist, e.target.value);
+                    }}
+                    placeholder="Dal címe..."
+                    className="w-full rounded-xl border border-white/15 bg-[#0E0A1A] px-3 py-2 text-xs font-semibold text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveGuessNow}
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-extrabold transition ${
+                    guessSaved
+                      ? 'bg-[#1DB954]/20 text-[#1DB954]'
+                      : 'bg-[#FFB800]/20 text-[#FFB800]'
+                  }`}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {guessSaved ? 'Tipp mentve ✓' : 'Tipp mentése'}
+                </button>
+              </div>
+            )}
 
             {!isMyTurn && myPlayer && myPlayer.tokens >= 1 && (
               <div className="space-y-2">
@@ -1149,59 +1323,175 @@ export function MultiplayerGameScreen({
                 </p>
               )}
 
-              {publicState.currentGuess && (
-                <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs space-y-1.5">
+              {allowEveryoneGuess ? (
+                <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/95 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-extrabold text-[#FFB800]">
-                      ✍️ {activePlayer.name} tippje:
+                      ✍️ Mindenki tippje
                     </p>
-                    {publicState.revealOutcome.autoGuessResult?.bothMatched && (
-                      <span className="rounded-full bg-[#1DB954]/25 px-2 py-0.5 text-[10px] font-black text-[#1DB954]">
-                        🎯 Telitalálat!{' '}
-                        {publicState.revealOutcome.bonusTokenAwarded
-                          ? '+1 🪙'
-                          : 'Max 🪙'}
-                      </span>
+                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/75">
+                      {publicState.settings.everyoneGuessWinnerLimit
+                        ? `Első ${publicState.settings.everyoneGuessWinnerLimit} leggyorsabb`
+                        : 'Limit nélküli'}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {publicState.players.map((p) => {
+                      const outcome =
+                        publicState.revealOutcome?.playerGuessOutcomes?.[p.id];
+                      const guess = publicState.playerGuesses[p.id];
+                      const hasGuessText = Boolean(
+                        guess?.artist || guess?.title
+                      );
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded-xl border p-2 ${
+                            outcome?.bonusTokenAwarded
+                              ? 'border-[#1DB954]/45 bg-[#1DB954]/10'
+                              : 'border-white/10 bg-[#0E0A1A]/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span>{p.emoji}</span>
+                              <span className="truncate font-bold text-white">
+                                {p.name}
+                              </span>
+                              {outcome?.speedRank && (
+                                <span className="rounded-full bg-[#00E5FF]/20 px-1.5 py-0.5 text-[10px] font-black text-[#00E5FF]">
+                                  #{outcome.speedRank}
+                                </span>
+                              )}
+                              {outcome?.autoResult.bothMatched &&
+                                outcome.bonusTokenAwarded && (
+                                  <span className="rounded-full bg-[#1DB954]/25 px-1.5 py-0.5 text-[10px] font-black text-[#1DB954]">
+                                    🎯 +1 🪙
+                                  </span>
+                                )}
+                              {outcome?.excludedByLimit && (
+                                <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                  Limit miatt nem járt
+                                </span>
+                              )}
+                            </div>
+
+                            {isHost && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  impactLight();
+                                  onAction({
+                                    type: 'TOGGLE_BONUS_TOKEN',
+                                    clientId: myClientId,
+                                    targetPlayerId: p.id,
+                                  });
+                                }}
+                                className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-black transition active:scale-95 ${
+                                  outcome?.bonusTokenAwarded
+                                    ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                    : 'border-white/15 bg-white/10 text-white/80'
+                                }`}
+                              >
+                                {outcome?.bonusTokenAwarded ? '✓ +1 🪙' : '+1 🪙'}
+                              </button>
+                            )}
+                          </div>
+
+                          {hasGuessText ? (
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-white/75">
+                              <span className="truncate">
+                                {guess.artist || '—'} — {guess.title || '—'}
+                              </span>
+                              {outcome && (
+                                <div className="flex shrink-0 gap-1 text-[10px] font-bold">
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 ${
+                                      outcome.autoResult.artistMatched
+                                        ? 'bg-emerald-500/20 text-emerald-200'
+                                        : 'bg-white/10 text-white/45'
+                                    }`}
+                                  >
+                                    Előadó {outcome.autoResult.artistMatched ? '✓' : '✗'}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 ${
+                                      outcome.autoResult.titleMatched
+                                        ? 'bg-emerald-500/20 text-emerald-200'
+                                        : 'bg-white/10 text-white/45'
+                                    }`}
+                                  >
+                                    Cím {outcome.autoResult.titleMatched ? '✓' : '✗'}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="mt-0.5 text-[10px] text-white/40">
+                              Nem küldött írásos tippet
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                publicState.currentGuess && (
+                  <div className="rounded-2xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-4 py-2.5 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-extrabold text-[#FFB800]">
+                        ✍️ {activePlayer.name} tippje:
+                      </p>
+                      {publicState.revealOutcome.autoGuessResult?.bothMatched && (
+                        <span className="rounded-full bg-[#1DB954]/25 px-2 py-0.5 text-[10px] font-black text-[#1DB954]">
+                          🎯 Telitalálat!{' '}
+                          {publicState.revealOutcome.bonusTokenAwarded
+                            ? '+1 🪙'
+                            : 'Max 🪙'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-bold text-white">
+                      {publicState.currentGuess.artist || '—'} —{' '}
+                      {publicState.currentGuess.title || '—'}
+                    </p>
+                    {publicState.revealOutcome.autoGuessResult && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        <span
+                          className={`rounded-full px-2 py-0.5 ${
+                            publicState.revealOutcome.autoGuessResult.artistMatched
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-white/10 text-white/55'
+                          }`}
+                        >
+                          Előadó:{' '}
+                          {publicState.revealOutcome.autoGuessResult.artistMatched
+                            ? '✓'
+                            : '✗'}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 ${
+                            publicState.revealOutcome.autoGuessResult.titleMatched
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-white/10 text-white/55'
+                          }`}
+                        >
+                          Cím:{' '}
+                          {publicState.revealOutcome.autoGuessResult.titleMatched
+                            ? '✓'
+                            : '✗'}
+                        </span>
+                      </div>
                     )}
                   </div>
-                  <p className="font-bold text-white">
-                    {publicState.currentGuess.artist || '—'} —{' '}
-                    {publicState.currentGuess.title || '—'}
-                  </p>
-                  {publicState.revealOutcome.autoGuessResult && (
-                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                      <span
-                        className={`rounded-full px-2 py-0.5 ${
-                          publicState.revealOutcome.autoGuessResult.artistMatched
-                            ? 'bg-emerald-500/20 text-emerald-200'
-                            : 'bg-white/10 text-white/55'
-                        }`}
-                      >
-                        Előadó:{' '}
-                        {publicState.revealOutcome.autoGuessResult.artistMatched
-                          ? '✓'
-                          : '✗'}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 ${
-                          publicState.revealOutcome.autoGuessResult.titleMatched
-                            ? 'bg-emerald-500/20 text-emerald-200'
-                            : 'bg-white/10 text-white/55'
-                        }`}
-                      >
-                        Cím:{' '}
-                        {publicState.revealOutcome.autoGuessResult.titleMatched
-                          ? '✓'
-                          : '✗'}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                )
               )}
 
               {canControlTurn && (
                 <div className="space-y-2">
-                  {publicState.settings.enableTokens &&
+                  {!allowEveryoneGuess &&
+                    publicState.settings.enableTokens &&
                     (activePlayer.tokens < MAX_TOKENS ||
                       publicState.revealOutcome.bonusTokenAwarded) && (
                       <button

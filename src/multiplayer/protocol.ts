@@ -38,11 +38,14 @@ export function generateRoomCode(length = 4): string {
 
 export function buildRoomInviteUrl(
   roomCode: string,
-  mode?: ConnectionMode
+  mode?: ConnectionMode,
+  assignRandomNames?: boolean
 ): string {
   const cleanCode = roomCode.trim().toUpperCase();
   const modeQuery =
     mode === 'p2p' || mode === 'cloudflare' ? `&mode=${mode}` : '';
+  const randomNameQuery = assignRandomNames ? '&rname=1' : '';
+  const suffix = `?room=${cleanCode}${modeQuery}${randomNameQuery}`;
   if (
     !Capacitor.isNativePlatform() &&
     typeof window !== 'undefined' &&
@@ -50,16 +53,16 @@ export function buildRoomInviteUrl(
   ) {
     const rawBase = import.meta.env?.BASE_URL || '/';
     const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
-    return `${window.location.origin}${normalizedBase}?room=${cleanCode}${modeQuery}`;
+    return `${window.location.origin}${normalizedBase}${suffix}`;
   }
   const publicUrl = (
     import.meta.env?.VITE_PUBLIC_APP_URL as string | undefined
   )?.trim();
   if (publicUrl && /^https?:\/\//i.test(publicUrl)) {
     const cleanBase = publicUrl.endsWith('/') ? publicUrl : `${publicUrl}/`;
-    return `${cleanBase}?room=${cleanCode}${modeQuery}`;
+    return `${cleanBase}${suffix}`;
   }
-  return `faaaaamilyster://join?room=${cleanCode}${modeQuery}`;
+  return `faaaaamilyster://join${suffix}`;
 }
 
 export interface RoomMember {
@@ -115,6 +118,8 @@ export interface PublicGameState {
   selectedSlotIndex: number | null;
   hasSubmittedGuess: boolean;
   currentGuess: TrackGuess | null;
+  submittedGuessPlayerIds: string[];
+  playerGuesses: Record<string, TrackGuess>;
   stealAttempts: StealAttempt[];
   stealPassPlayerIds: string[];
   revealedTrack: Track | null;
@@ -163,7 +168,16 @@ export type ClientAction =
   | { type: 'TOGGLE_STEAL'; clientId: string; slotIndex: number }
   | { type: 'PASS_STEAL'; clientId: string }
   | { type: 'REVEAL_NOW'; clientId: string; expectedRound?: number }
-  | { type: 'TOGGLE_BONUS_TOKEN'; clientId: string }
+  | {
+      type: 'SUBMIT_PLAYER_GUESS';
+      clientId: string;
+      guess: TrackGuess;
+    }
+  | {
+      type: 'TOGGLE_BONUS_TOKEN';
+      clientId: string;
+      targetPlayerId?: string;
+    }
   | { type: 'OVERRIDE_YEAR'; clientId: string; year: number }
   | { type: 'NEXT_TURN'; clientId: string; expectedRound?: number }
   | { type: 'HOST_FORCE_SKIP_TURN'; clientId: string; expectedRound?: number }
@@ -210,6 +224,24 @@ export function sanitizeGameStateForClients(
   const canShowSelectedSlot =
     state.turnPhase === 'steal' || state.turnPhase === 'reveal';
 
+  const activePlayer = state.players[state.currentPlayerIndex];
+  const submittedSet = new Set(Object.keys(state.playerGuesses ?? {}));
+  if (state.currentGuess && activePlayer) {
+    submittedSet.add(activePlayer.id);
+  }
+  const revealedPlayerGuesses: Record<string, TrackGuess> = {};
+  if (canRevealTrack) {
+    for (const [pid, entry] of Object.entries(state.playerGuesses ?? {})) {
+      revealedPlayerGuesses[pid] = {
+        artist: entry.artist,
+        title: entry.title,
+      };
+    }
+    if (state.currentGuess && activePlayer && !revealedPlayerGuesses[activePlayer.id]) {
+      revealedPlayerGuesses[activePlayer.id] = state.currentGuess;
+    }
+  }
+
   return {
     id: state.id,
     roomCode: meta.roomCode,
@@ -227,6 +259,8 @@ export function sanitizeGameStateForClients(
     hasSubmittedGuess:
       (canShowSelectedSlot || canRevealTrack) && state.currentGuess !== null,
     currentGuess: canRevealTrack ? state.currentGuess ?? null : null,
+    submittedGuessPlayerIds: Array.from(submittedSet),
+    playerGuesses: revealedPlayerGuesses,
     stealAttempts: state.stealAttempts,
     stealPassPlayerIds: meta.stealPassPlayerIds,
     revealedTrack: canRevealTrack ? state.currentTrack : null,

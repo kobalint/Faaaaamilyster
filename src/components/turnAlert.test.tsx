@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { PublicGameState } from '../multiplayer/protocol';
 import type { GameState, Track } from '../types/game';
 import { ConnectionModePicker } from './ConnectionModePicker';
+import { DevicePicker } from './DevicePicker';
+import { EmojiPickerModal } from './EmojiPickerModal';
 import { GameScreen } from './GameScreen';
 import { MatchAwardsPanel } from './MatchAwardsPanel';
 import { MultiplayerGameScreen } from './MultiplayerGameScreen';
@@ -66,6 +68,8 @@ function makePublicState(overrides: Partial<PublicGameState> = {}): PublicGameSt
     selectedSlotIndex: null,
     hasSubmittedGuess: false,
     currentGuess: null,
+    submittedGuessPlayerIds: [],
+    playerGuesses: {},
     stealAttempts: [],
     stealPassPlayerIds: [],
     revealedTrack: null,
@@ -430,5 +434,100 @@ describe('Active turn visual alert rendering', () => {
     expect(guestJoinHtml).toContain('Cloudflare');
     expect(guestJoinHtml).toContain('Helyi P2P');
     expect(guestJoinHtml).toContain('Csatlakozás a szobához');
+  });
+
+  it('renders EmojiPickerModal with locked taken icons, DevicePicker auto-follow option, and random-name notice', () => {
+    const emojiHtml = renderToStaticMarkup(
+      <EmojiPickerModal
+        isOpen={true}
+        selectedEmoji="🦊"
+        takenEmojis={['🐻', '🚀']}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(emojiHtml).toContain('Válassz egyedi ikont (48)');
+    expect(emojiHtml).toContain('disabled=""');
+    expect(emojiHtml).toContain('🐻 foglalt');
+
+    const deviceHtml = renderToStaticMarkup(
+      <DevicePicker
+        isOpen={true}
+        devicePinMode="auto"
+        onSelectDevice={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(deviceHtml).toContain('Aktív Spotify eszköz követése');
+    expect(deviceHtml).toContain('Sonos');
+
+    const guestRandomHtml = renderToStaticMarkup(
+      <MultiplayerLobbyScreen
+        role="guest"
+        initialRoomCode="RNDM"
+        initialAssignRandomNames={true}
+        myClientId="g2"
+        initialProfile={{ name: '', emoji: '🦊', color: '#00E5FF' }}
+        lobby={null}
+        connectionStatus="idle"
+        errorMessage={null}
+        onMinimizeToHome={() => undefined}
+        onLeaveRoom={() => undefined}
+        onOpenSettings={() => undefined}
+        onJoinRoom={() => undefined}
+        onUpdateGuestProfile={() => undefined}
+        onReconnect={() => undefined}
+      />
+    );
+    expect(guestRandomHtml).toContain('random nevet oszt csatlakozáskor');
+
+    const hostLobbyHtml = renderToStaticMarkup(
+      <MultiplayerLobbyScreen
+        role="host"
+        roomCode="HOST"
+        myClientId="h1"
+        lobby={{
+          roomCode: 'HOST',
+          hostClientId: 'h1',
+          hostName: 'Anya',
+          members: [
+            {
+              clientId: 'h1',
+              peerId: null,
+              name: 'Anya',
+              emoji: '🦊',
+              color: '#FF2E93',
+              isHost: true,
+              isPlaying: true,
+              connected: true,
+            },
+          ],
+          settings: makePublicState().settings,
+          trackCount: 0,
+          started: false,
+        }}
+        spotifyUser={null}
+        roomPrefs={{
+          theme: 'neon',
+          allowGuestCustomTheme: false,
+          stealBannerText: 'LOPÁS IDŐ!',
+          keepPlayingOnReveal: true,
+          turnTimerSeconds: 0,
+          stealTimerSeconds: 0,
+        }}
+        onMinimizeToHome={() => undefined}
+        onCloseRoom={() => undefined}
+        onOpenSpotifyModal={() => undefined}
+        onOpenSettings={() => undefined}
+        onUpdateRoomPrefs={() => undefined}
+        onUpdateHostProfile={() => undefined}
+        onSetHostPlaying={() => undefined}
+        onUpdateConfig={() => undefined}
+        onRemoveMember={() => undefined}
+        onStartGame={() => undefined}
+      />
+    );
+    expect(hostLobbyHtml).toContain('Random nevek osztása');
+    expect(hostLobbyHtml).toContain('Mindenki tippelhet egyszerre');
   });
 });

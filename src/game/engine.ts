@@ -2,6 +2,8 @@ import type {
   GameSettings,
   GameState,
   Player,
+  PlayerGuessEntry,
+  PlayerGuessOutcome,
   PlayerSetupInput,
   RevealOutcome,
   RoundHistoryEntry,
@@ -83,6 +85,7 @@ export function createGame(
     currentTrack: null,
     selectedSlotIndex: null,
     currentGuess: null,
+    playerGuesses: {},
     stealAttempts: [],
     revealOutcome: null,
     turnPhase: 'ready',
@@ -121,6 +124,7 @@ export function drawNextTrack(state: GameState): GameState {
     currentTrack: track,
     selectedSlotIndex: null,
     currentGuess: null,
+    playerGuesses: {},
     stealAttempts: [],
     revealOutcome: null,
     turnPhase: 'listening',
@@ -187,6 +191,52 @@ function normalizeGuess(guess?: TrackGuess | null): TrackGuess | null {
   return { artist, title };
 }
 
+export function submitPlayerGuess(
+  state: GameState,
+  playerId: string,
+  guess: TrackGuess,
+  submittedAt = Date.now()
+): GameState {
+  if (state.turnPhase !== 'listening' && state.turnPhase !== 'steal') {
+    return state;
+  }
+  const activePlayer = state.players[state.currentPlayerIndex];
+  if (!activePlayer) return state;
+  if (!state.players.some((p) => p.id === playerId)) return state;
+  if (!state.settings.allowEveryoneGuess && playerId !== activePlayer.id) {
+    return state;
+  }
+
+  const normalized = normalizeGuess(guess);
+  const existingMap: Record<string, PlayerGuessEntry> = {
+    ...(state.playerGuesses ?? {}),
+  };
+
+  if (!normalized) {
+    delete existingMap[playerId];
+    return {
+      ...state,
+      playerGuesses: existingMap,
+      currentGuess: playerId === activePlayer.id ? null : state.currentGuess,
+    };
+  }
+
+  const prev = existingMap[playerId];
+  const isUnchanged =
+    prev && prev.artist === normalized.artist && prev.title === normalized.title;
+  existingMap[playerId] = {
+    artist: normalized.artist,
+    title: normalized.title,
+    submittedAt: isUnchanged ? prev.submittedAt : submittedAt,
+  };
+
+  return {
+    ...state,
+    playerGuesses: existingMap,
+    currentGuess: playerId === activePlayer.id ? normalized : state.currentGuess,
+  };
+}
+
 export function confirmPlacement(
   state: GameState,
   slotIndex: number,
@@ -196,10 +246,28 @@ export function confirmPlacement(
   const activePlayer = state.players[state.currentPlayerIndex];
   if (slotIndex < 0 || slotIndex > activePlayer.timeline.length) return state;
 
+  const normalizedGuess = normalizeGuess(guess);
+  const nextPlayerGuesses: Record<string, PlayerGuessEntry> = {
+    ...(state.playerGuesses ?? {}),
+  };
+  if (normalizedGuess) {
+    const prev = nextPlayerGuesses[activePlayer.id];
+    const isUnchanged =
+      prev &&
+      prev.artist === normalizedGuess.artist &&
+      prev.title === normalizedGuess.title;
+    nextPlayerGuesses[activePlayer.id] = {
+      artist: normalizedGuess.artist,
+      title: normalizedGuess.title,
+      submittedAt: isUnchanged ? prev.submittedAt : Date.now(),
+    };
+  }
+
   const nextState: GameState = {
     ...state,
     selectedSlotIndex: slotIndex,
-    currentGuess: normalizeGuess(guess),
+    currentGuess: normalizedGuess ?? state.currentGuess,
+    playerGuesses: nextPlayerGuesses,
     stealAttempts: [],
   };
 
@@ -374,20 +442,114 @@ export function revealAndScore(state: GameState): GameState {
     stealerIds.has(p.id) ? { ...p, tokens: Math.max(0, p.tokens - 1) } : p
   );
 
-  const autoGuessResult = state.currentGuess
+  const activePlayerBefore = updatedPlayers[state.currentPlayerIndex];
+  let autoGuessResult = state.currentGuess
     ? evaluateTrackGuess(state.currentGuess, state.currentTrack)
     : undefined;
-
   let autoBonusAwarded = false;
-  if (state.settings.enableTokens && autoGuessResult?.bothMatched) {
-    const activeBeforeBonus = updatedPlayers[state.currentPlayerIndex];
-    if (activeBeforeBonus && activeBeforeBonus.tokens < MAX_TOKENS) {
-      updatedPlayers = updatedPlayers.map((p, idx) =>
-        idx === state.currentPlayerIndex
-          ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
-          : p
+  let playerGuessOutcomes: Record<string, PlayerGuessOutcome> | undefined;
+  let bonusWinnerIds: string[] = [];
+
+  if (state.settings.allowEveryoneGuess) {
+    const guessesMap: Record<string, PlayerGuessEntry> = {
+      ...(state.playerGuesses ?? {}),
+    };
+    if (
+      state.currentGuess &&
+      activePlayerBefore &&
+      !guessesMap[activePlayerBefore.id]
+    ) {
+      guessesMap[activePlayerBefore.id] = {
+        ...state.currentGuess,
+        submittedAt: Number.MAX_SAFE_INTEGER,
+      };
+    }
+
+    const playerOrder = new Map(
+      updatedPlayers.map((p, idx) => [p.id, idx] as const)
+    );
+    const evaluatedEntries = Object.entries(guessesMap).map(
+      ([playerId, entry]) => ({
+        playerId,
+        entry,
+        autoResult: evaluateTrackGuess(entry, state.currentTrack!),
+      })
+    );
+
+    const matchingSorted = evaluatedEntries
+      .filter((item) => item.autoResult.bothMatched)
+      .sort((a, b) => {
+        if (a.entry.submittedAt !== b.entry.submittedAt) {
+          return a.entry.submittedAt - b.entry.submittedAt;
+        }
+        if (a.playerId === activePlayerBefore?.id) return -1;
+        if (b.playerId === activePlayerBefore?.id) return 1;
+        return (
+          (playerOrder.get(a.playerId) ?? 999) -
+          (playerOrder.get(b.playerId) ?? 999)
+        );
+      });
+
+    const rawLimit = state.settings.everyoneGuessWinnerLimit;
+    const limit =
+      typeof rawLimit === 'number' && rawLimit > 0 ? Math.floor(rawLimit) : null;
+    const rankByPlayerId = new Map<string, number>();
+    matchingSorted.forEach((item, idx) => {
+      rankByPlayerId.set(item.playerId, idx + 1);
+    });
+
+    const outcomes: Record<string, PlayerGuessOutcome> = {};
+    const awardedSet = new Set<string>();
+
+    for (const item of evaluatedEntries) {
+      const rank = rankByPlayerId.get(item.playerId) ?? null;
+      const excludedByLimit =
+        item.autoResult.bothMatched &&
+        limit !== null &&
+        rank !== null &&
+        rank > limit;
+      const qualifies =
+        item.autoResult.bothMatched && !excludedByLimit && state.settings.enableTokens;
+      if (qualifies) {
+        awardedSet.add(item.playerId);
+      }
+      outcomes[item.playerId] = {
+        guess: { artist: item.entry.artist, title: item.entry.title },
+        autoResult: item.autoResult,
+        bonusTokenAwarded: qualifies,
+        speedRank: rank,
+        excludedByLimit,
+      };
+    }
+
+    // In everyone-guess mode there is NO 5-token cap so every winner gets +1 token
+    if (awardedSet.size > 0) {
+      updatedPlayers = updatedPlayers.map((p) =>
+        awardedSet.has(p.id) ? { ...p, tokens: p.tokens + 1 } : p
       );
-      autoBonusAwarded = true;
+    }
+
+    playerGuessOutcomes = outcomes;
+    bonusWinnerIds = matchingSorted.map((item) => item.playerId);
+
+    if (activePlayerBefore && outcomes[activePlayerBefore.id]) {
+      autoGuessResult = outcomes[activePlayerBefore.id].autoResult;
+      autoBonusAwarded = outcomes[activePlayerBefore.id].bonusTokenAwarded;
+    }
+  } else {
+    if (state.settings.enableTokens && autoGuessResult?.bothMatched) {
+      const activeBeforeBonus = updatedPlayers[state.currentPlayerIndex];
+      if (activeBeforeBonus && activeBeforeBonus.tokens < MAX_TOKENS) {
+        updatedPlayers = updatedPlayers.map((p, idx) =>
+          idx === state.currentPlayerIndex
+            ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
+            : p
+        );
+        autoBonusAwarded = true;
+      }
+    }
+    if (activePlayerBefore && (autoBonusAwarded || autoGuessResult?.bothMatched)) {
+      bonusWinnerIds = [activePlayerBefore.id];
     }
   }
 
@@ -411,7 +573,12 @@ export function revealAndScore(state: GameState): GameState {
     const winningStealerId = evaluated.outcome.stealerPlayerId;
     finalPlayers = finalPlayers.map((p) =>
       p.id === winningStealerId
-        ? { ...p, tokens: Math.min(MAX_TOKENS, p.tokens + 1) }
+        ? {
+            ...p,
+            tokens: state.settings.allowEveryoneGuess
+              ? p.tokens + 1
+              : Math.min(MAX_TOKENS, p.tokens + 1),
+          }
         : p
     );
     stealTokenRefunded = true;
@@ -421,6 +588,7 @@ export function revealAndScore(state: GameState): GameState {
     ...evaluated.outcome,
     autoGuessResult,
     stealTokenRefunded,
+    ...(playerGuessOutcomes ? { playerGuessOutcomes } : {}),
   };
 
   const activePlayer = finalPlayers[state.currentPlayerIndex];
@@ -433,6 +601,7 @@ export function revealAndScore(state: GameState): GameState {
     attemptedStealerIds: state.stealAttempts.map((a) => a.playerId),
     bonusTokenAwarded: outcome.bonusTokenAwarded,
     artistTitleMatched: Boolean(autoGuessResult?.bothMatched),
+    bonusWinnerIds,
   };
 
   return {
@@ -445,34 +614,88 @@ export function revealAndScore(state: GameState): GameState {
   };
 }
 
-export function toggleBonusTokenOnReveal(state: GameState): GameState {
+export function toggleBonusTokenOnReveal(
+  state: GameState,
+  targetPlayerId?: string
+): GameState {
   if (state.turnPhase !== 'reveal' || !state.revealOutcome) return state;
   if (!state.settings.enableTokens) return state;
 
   const activePlayer = state.players[state.currentPlayerIndex];
-  const alreadyAwarded = state.revealOutcome.bonusTokenAwarded;
+  const pid = targetPlayerId ?? activePlayer.id;
+  const targetPlayer = state.players.find((p) => p.id === pid);
+  if (!targetPlayer) return state;
 
-  if (!alreadyAwarded && activePlayer.tokens >= MAX_TOKENS) {
+  const existingOutcome = state.revealOutcome.playerGuessOutcomes?.[pid];
+  const alreadyAwarded = existingOutcome
+    ? existingOutcome.bonusTokenAwarded
+    : pid === activePlayer.id
+      ? state.revealOutcome.bonusTokenAwarded
+      : false;
+
+  // Classic mode keeps MAX_TOKENS = 5; everyone-guess mode is uncapped
+  if (
+    !state.settings.allowEveryoneGuess &&
+    !alreadyAwarded &&
+    targetPlayer.tokens >= MAX_TOKENS
+  ) {
     return state;
   }
 
-  const nextPlayers = state.players.map((p, idx) =>
-    idx === state.currentPlayerIndex
+  const nextBonus = !alreadyAwarded;
+  const nextPlayers = state.players.map((p) =>
+    p.id === pid
       ? {
           ...p,
           tokens: alreadyAwarded
             ? Math.max(0, p.tokens - 1)
-            : Math.min(MAX_TOKENS, p.tokens + 1),
+            : state.settings.allowEveryoneGuess
+              ? p.tokens + 1
+              : Math.min(MAX_TOKENS, p.tokens + 1),
         }
       : p
   );
 
-  const nextBonus = !alreadyAwarded;
-  const nextHistory = (state.roundHistory ?? []).map((entry) =>
-    entry.roundNumber === state.roundNumber
-      ? { ...entry, bonusTokenAwarded: nextBonus }
-      : entry
-  );
+  let nextPlayerGuessOutcomes = state.revealOutcome.playerGuessOutcomes;
+  if (state.settings.allowEveryoneGuess || nextPlayerGuessOutcomes) {
+    const prevEntry = nextPlayerGuessOutcomes?.[pid] ?? {
+      guess:
+        pid === activePlayer.id && state.currentGuess
+          ? state.currentGuess
+          : { artist: '', title: '' },
+      autoResult: {
+        artistMatched: false,
+        titleMatched: false,
+        bothMatched: false,
+      },
+      bonusTokenAwarded: false,
+      speedRank: null,
+      excludedByLimit: false,
+    };
+    nextPlayerGuessOutcomes = {
+      ...(nextPlayerGuessOutcomes ?? {}),
+      [pid]: {
+        ...prevEntry,
+        bonusTokenAwarded: nextBonus,
+      },
+    };
+  }
+
+  const nextHistory = (state.roundHistory ?? []).map((entry) => {
+    if (entry.roundNumber !== state.roundNumber) return entry;
+    const prevWinners = new Set(entry.bonusWinnerIds ?? []);
+    if (nextBonus) {
+      prevWinners.add(pid);
+    } else if (!existingOutcome?.autoResult.bothMatched) {
+      prevWinners.delete(pid);
+    }
+    return {
+      ...entry,
+      bonusTokenAwarded:
+        pid === activePlayer.id ? nextBonus : entry.bonusTokenAwarded,
+      bonusWinnerIds: Array.from(prevWinners),
+    };
+  });
 
   return {
     ...state,
@@ -480,7 +703,13 @@ export function toggleBonusTokenOnReveal(state: GameState): GameState {
     roundHistory: nextHistory,
     revealOutcome: {
       ...state.revealOutcome,
-      bonusTokenAwarded: nextBonus,
+      bonusTokenAwarded:
+        pid === activePlayer.id
+          ? nextBonus
+          : state.revealOutcome.bonusTokenAwarded,
+      ...(nextPlayerGuessOutcomes
+        ? { playerGuessOutcomes: nextPlayerGuessOutcomes }
+        : {}),
     },
   };
 }
@@ -549,9 +778,15 @@ export function overrideCurrentTrackYearOnReveal(
     ...evaluated.outcome,
     autoGuessResult: prevOutcome.autoGuessResult,
     stealTokenRefunded,
+    ...(prevOutcome.playerGuessOutcomes
+      ? { playerGuessOutcomes: prevOutcome.playerGuessOutcomes }
+      : {}),
   };
 
   const activePlayer = finalPlayers[state.currentPlayerIndex];
+  const existingRound = (state.roundHistory ?? []).find(
+    (entry) => entry.roundNumber === state.roundNumber
+  );
   const historyEntry: RoundHistoryEntry = {
     roundNumber: state.roundNumber,
     activePlayerId: activePlayer.id,
@@ -561,6 +796,9 @@ export function overrideCurrentTrackYearOnReveal(
     attemptedStealerIds: state.stealAttempts.map((a) => a.playerId),
     bonusTokenAwarded: outcome.bonusTokenAwarded,
     artistTitleMatched: Boolean(prevOutcome.autoGuessResult?.bothMatched),
+    ...(existingRound?.bonusWinnerIds
+      ? { bonusWinnerIds: existingRound.bonusWinnerIds }
+      : {}),
   };
 
   return {
@@ -595,6 +833,7 @@ export function advanceTurn(state: GameState): GameState {
     currentTrack: null,
     selectedSlotIndex: null,
     currentGuess: null,
+    playerGuesses: {},
     stealAttempts: [],
     revealOutcome: null,
     turnPhase: 'ready',
@@ -676,6 +915,7 @@ export function forceSkipTurn(state: GameState): GameState {
     currentTrack: null,
     selectedSlotIndex: null,
     currentGuess: null,
+    playerGuesses: {},
     stealAttempts: [],
     revealOutcome: null,
     turnPhase: 'ready',

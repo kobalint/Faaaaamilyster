@@ -32,8 +32,14 @@ import {
   playTrack,
   resumePlayback,
   seekPlayback,
+  transferPlayback,
 } from '../services/spotifyPlayer';
-import { getAppPrefs, setYearOverride, updateAppPrefs } from '../services/storage';
+import {
+  getAppPrefs,
+  setYearOverride,
+  updateAppPrefs,
+  type DevicePinMode,
+} from '../services/storage';
 import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
   playCardFlip,
@@ -77,9 +83,14 @@ export function GameScreen({
   const [audioError, setAudioError] = useState<string | null>(null);
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [devicePinMode, setDevicePinMode] = useState<DevicePinMode>(
+    () => getAppPrefs().devicePinMode
+  );
   const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
     () => getAppPrefs().preferredDeviceId
   );
+  const activeDeviceId =
+    devicePinMode === 'manual' ? preferredDeviceId : undefined;
   const [selectedChallengerId, setSelectedChallengerId] = useState<string | null>(
     null
   );
@@ -110,10 +121,10 @@ export function GameScreen({
     return () => {
       stopDemoSynthGroove();
       if (!isDemo) {
-        pausePlayback(preferredDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId).catch(() => undefined);
       }
     };
-  }, [isDemo, preferredDeviceId]);
+  }, [isDemo, activeDeviceId]);
 
   const startCurrentTrackPlayback = useCallback(
     async (trackUri: string, startOffsetMs: number) => {
@@ -126,11 +137,7 @@ export function GameScreen({
 
       setIsAudioLoading(true);
       try {
-        await playTrack(trackUri, preferredDeviceId, startOffsetMs);
-        const refreshedDevice = getAppPrefs().preferredDeviceId;
-        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
-          setPreferredDeviceId(refreshedDevice);
-        }
+        await playTrack(trackUri, activeDeviceId, startOffsetMs);
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -140,14 +147,14 @@ export function GameScreen({
             : 'Nem sikerült elindítani a Spotify lejátszást.';
         setAudioError(
           msg.toLowerCase().includes('device') || msg.includes('404')
-            ? 'Nem található aktív Spotify lejátszó eszköz! Nyisd meg a Spotify appot, vagy válassz eszközt alább.'
+            ? 'Nem található aktív Spotify lejátszó eszköz! Nyisd meg a Spotify appot (pl. Sonos), vagy válassz eszközt alább.'
             : msg
         );
       } finally {
         setIsAudioLoading(false);
       }
     },
-    [isDemo, preferredDeviceId, gameState.roundNumber]
+    [isDemo, activeDeviceId, gameState.roundNumber]
   );
 
   const stopAudio = useCallback(async () => {
@@ -157,11 +164,11 @@ export function GameScreen({
       return;
     }
     try {
-      await pausePlayback(preferredDeviceId);
+      await pausePlayback(activeDeviceId);
     } catch {
       // Ignore pause errors if device stopped
     }
-  }, [isDemo, preferredDeviceId]);
+  }, [isDemo, activeDeviceId]);
 
   const handleDrawAndPlay = async () => {
     impactMedium();
@@ -192,14 +199,10 @@ export function GameScreen({
     setAudioError(null);
     try {
       if (isPlaying) {
-        await pausePlayback(preferredDeviceId);
+        await pausePlayback(activeDeviceId);
         setIsPlaying(false);
       } else {
-        await resumePlayback(preferredDeviceId);
-        const refreshedDevice = getAppPrefs().preferredDeviceId;
-        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
-          setPreferredDeviceId(refreshedDevice);
-        }
+        await resumePlayback(activeDeviceId);
         setIsPlaying(true);
       }
     } catch {
@@ -223,7 +226,7 @@ export function GameScreen({
     if (isDemo || !gameState.currentTrack) return;
     try {
       const currentPos = (await getPlaybackPositionMs()) ?? 30000;
-      await seekPlayback(Math.max(0, currentPos + deltaMs), preferredDeviceId);
+      await seekPlayback(Math.max(0, currentPos + deltaMs), activeDeviceId);
     } catch (err) {
       setAudioError(
         err instanceof Error ? err.message : 'Nem sikerült tekerni a dalt.'
@@ -332,9 +335,17 @@ export function GameScreen({
     setEditingYear(false);
   };
 
-  const handleSelectDevice = (device: SpotifyDevice) => {
+  const handleSelectDevice = (device: SpotifyDevice | null) => {
+    if (!device) {
+      setDevicePinMode('auto');
+      setPreferredDeviceId(undefined);
+      updateAppPrefs({ devicePinMode: 'auto', preferredDeviceId: undefined });
+      return;
+    }
+    setDevicePinMode('manual');
     setPreferredDeviceId(device.id);
-    updateAppPrefs({ preferredDeviceId: device.id });
+    updateAppPrefs({ devicePinMode: 'manual', preferredDeviceId: device.id });
+    transferPlayback(device.id, false).catch(() => undefined);
     if (gameState.turnPhase === 'listening' && gameState.currentTrack) {
       startCurrentTrackPlayback(
         gameState.currentTrack.uri,
@@ -869,6 +880,44 @@ export function GameScreen({
               {/* Bonus token & Year fix */}
               <div className="space-y-2.5">
                 {gameState.settings.enableTokens &&
+                  gameState.settings.allowEveryoneGuess && (
+                    <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/90 p-3">
+                      <p className="text-[11px] font-extrabold text-[#FFB800]">
+                        ✍️ Mindenki tippelhet — bónusz zseton (+1 🪙, limit nélkül):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {gameState.players.map((p) => {
+                          const awarded =
+                            gameState.revealOutcome?.playerGuessOutcomes?.[p.id]
+                              ?.bonusTokenAwarded ?? false;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                impactLight();
+                                onChangeState(
+                                  toggleBonusTokenOnReveal(gameState, p.id)
+                                );
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition active:scale-95 ${
+                                awarded
+                                  ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                  : 'border-white/15 bg-white/5 text-white/80'
+                              }`}
+                            >
+                              <span>{p.emoji}</span>
+                              <span>{p.name}</span>
+                              <span>{awarded ? '✓ +1 🪙' : '+1 🪙'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                {gameState.settings.enableTokens &&
+                  !gameState.settings.allowEveryoneGuess &&
                   (activePlayer.tokens < MAX_TOKENS ||
                     gameState.revealOutcome.bonusTokenAwarded) && (
                     <button
@@ -957,6 +1006,7 @@ export function GameScreen({
 
       <DevicePicker
         isOpen={showDevicePicker}
+        devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
         onSelectDevice={handleSelectDevice}
         onClose={() => setShowDevicePicker(false)}

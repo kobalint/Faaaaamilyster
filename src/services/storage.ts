@@ -8,6 +8,7 @@ import type {
 } from '../types/game';
 import type { RoomMember } from '../multiplayer/protocol';
 import { DEFAULT_STEAL_BANNER_TEXT, normalizeThemeId } from '../theme/themes';
+import { isInvalidPlayerName } from '../utils/playerIdentity';
 
 export interface SpotifyTokens {
   accessToken: string;
@@ -21,10 +22,12 @@ export interface PkceSession {
 }
 
 export type ConnectionMode = 'auto' | 'cloudflare' | 'p2p';
+export type DevicePinMode = 'auto' | 'manual';
 
 export interface AppPrefs {
   sfxMuted: boolean;
   preferredDeviceId?: string;
+  devicePinMode: DevicePinMode;
   theme: AppThemeId;
   allowGuestCustomTheme: boolean;
   stealBannerText: string;
@@ -204,6 +207,7 @@ export function normalizeConnectionMode(v: unknown): ConnectionMode {
 export function getAppPrefs(): AppPrefs {
   const defaults: AppPrefs = {
     sfxMuted: false,
+    devicePinMode: 'auto',
     theme: 'neon',
     allowGuestCustomTheme: false,
     stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
@@ -224,9 +228,14 @@ export function getAppPrefs(): AppPrefs {
       parsed.customCloudflareUrl.trim().length > 0
         ? parsed.customCloudflareUrl.trim()
         : undefined;
+    // Migrate legacy auto-pinned preferredDeviceId to 'auto' so active Sonos/Connect speakers are followed
+    const devicePinMode: DevicePinMode =
+      parsed?.devicePinMode === 'manual' ? 'manual' : 'auto';
     return {
       sfxMuted: Boolean(parsed?.sfxMuted),
-      preferredDeviceId: parsed?.preferredDeviceId,
+      preferredDeviceId:
+        devicePinMode === 'manual' ? parsed?.preferredDeviceId : undefined,
+      devicePinMode,
       theme: normalizeThemeId(parsed?.theme),
       allowGuestCustomTheme: Boolean(parsed?.allowGuestCustomTheme),
       stealBannerText:
@@ -293,9 +302,13 @@ export function getSavedMultiplayerProfile(): MultiplayerProfile {
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Partial<MultiplayerProfile>;
-      if (parsed?.name && parsed?.emoji && parsed?.color) {
+      if (parsed?.emoji && parsed?.color) {
+        const cleanName =
+          typeof parsed.name === 'string' && !isInvalidPlayerName(parsed.name)
+            ? parsed.name.trim()
+            : '';
         return {
-          name: parsed.name,
+          name: cleanName,
           emoji: parsed.emoji,
           color: parsed.color,
         };
@@ -304,7 +317,7 @@ export function getSavedMultiplayerProfile(): MultiplayerProfile {
       // Fallback below
     }
   }
-  return { name: 'Játékos', emoji: '🦊', color: '#FF2E93' };
+  return { name: '', emoji: '🦊', color: '#FF2E93' };
 }
 
 export function saveMultiplayerProfile(profile: MultiplayerProfile): void {

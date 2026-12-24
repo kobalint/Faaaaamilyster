@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   Copy,
+  Dices,
   Link2,
   Loader2,
   Music2,
@@ -51,10 +52,14 @@ import {
 } from '../services/storage';
 import type { TransportDiagnostics } from '../multiplayer/transport';
 import { ConnectionModePicker } from './ConnectionModePicker';
+import { EmojiPickerModal } from './EmojiPickerModal';
 import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
+import {
+  isInvalidPlayerName,
+  pickFirstAvailableEmoji,
+} from '../utils/playerIdentity';
 
-const EMOJI_CHOICES = ['🦊', '🐻', '🚀', '🐸', '🦄', '🦁', '🌸', '🐬', '🎸', '🎧', '👑', '🔥'];
 const COLOR_CHOICES = ['#FF2E93', '#00E5FF', '#FFB800', '#22C55E', '#A855F7', '#FF7A00'];
 
 interface HostLobbyProps {
@@ -90,6 +95,7 @@ interface HostLobbyProps {
     }>
   ) => void;
   onUpdateHostProfile: (patch: { name?: string; emoji?: string; color?: string }) => void;
+  onAssignRandomNamesNow?: () => void;
   onSetHostPlaying: (isPlaying: boolean) => void;
   onUpdateConfig: (settings: GameSettings, tracks: Track[]) => void;
   onRemoveMember: (clientId: string) => void;
@@ -99,6 +105,7 @@ interface HostLobbyProps {
 interface GuestLobbyProps {
   role: 'guest';
   initialRoomCode?: string;
+  initialAssignRandomNames?: boolean;
   myClientId: string;
   initialProfile: { name: string; emoji: string; color: string };
   lobby: LobbyState | null;
@@ -142,6 +149,7 @@ function HostLobbyView({
   onOpenSettings,
   onUpdateRoomPrefs,
   onUpdateHostProfile,
+  onAssignRandomNamesNow,
   onSetHostPlaying,
   onUpdateConfig,
   onRemoveMember,
@@ -171,12 +179,28 @@ function HostLobbyView({
   const [startingTokens, setStartingTokens] = useState(2);
   const [refundTokenOnSuccessfulSteal, setRefundTokenOnSuccessfulSteal] =
     useState(false);
+  const [allowEveryoneGuess, setAllowEveryoneGuess] = useState(false);
+  const [everyoneGuessWinnerLimit, setEveryoneGuessWinnerLimit] = useState<
+    number | null
+  >(null);
+  const [assignRandomNames, setAssignRandomNames] = useState(false);
+  const [showHostEmojiPicker, setShowHostEmojiPicker] = useState(false);
   const [startAtMiddle, setStartAtMiddle] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
   const hostMember = lobby?.members.find((m) => m.clientId === myClientId);
   const [hostName, setHostName] = useState(hostMember?.name || 'Házigazda');
-  const inviteUrl = buildRoomInviteUrl(roomCode, connectionMode);
+  const inviteUrl = buildRoomInviteUrl(
+    roomCode,
+    connectionMode,
+    assignRandomNames
+  );
+  const hostTakenEmojis =
+    lobby?.members
+      .filter((m) => m.clientId !== myClientId)
+      .map((m) => m.emoji) ?? [];
+  const guestMemberCount =
+    lobby?.members.filter((m) => !m.isHost).length ?? 0;
 
   useEffect(() => {
     QRCode.toDataURL(inviteUrl, {
@@ -257,6 +281,10 @@ function HostLobbyView({
       enableTokens,
       startingTokens,
       refundTokenOnSuccessfulSteal,
+      allowEveryoneGuess: enableTokens && allowEveryoneGuess,
+      everyoneGuessWinnerLimit:
+        enableTokens && allowEveryoneGuess ? everyoneGuessWinnerLimit : null,
+      assignRandomNames,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
       playlistNames: playlists
@@ -277,6 +305,9 @@ function HostLobbyView({
     enableTokens,
     startingTokens,
     refundTokenOnSuccessfulSteal,
+    allowEveryoneGuess,
+    everyoneGuessWinnerLimit,
+    assignRandomNames,
     startAtMiddle,
     selectedPlaylistIds,
     loadedTracks,
@@ -340,6 +371,10 @@ function HostLobbyView({
 
   const handleLaunch = () => {
     setStartError(null);
+    if (isInvalidPlayerName(hostName)) {
+      setStartError('Adj meg magadnak egy valódi nevet (min. 2 karakter, nem lehet „Játékos”)!');
+      return;
+    }
     if (!spotifyUser) {
       setStartError('Lépj be a Spotify fiókoddal a játék indításához!');
       return;
@@ -477,14 +512,10 @@ function HostLobbyView({
                   {member.isHost ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        const idx = EMOJI_CHOICES.indexOf(member.emoji);
-                        onUpdateHostProfile({
-                          emoji: EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length],
-                        });
-                      }}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg"
+                      onClick={() => setShowHostEmojiPicker(true)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg ring-1 ring-white/15 active:scale-90"
                       style={{ backgroundColor: `${member.color}25` }}
+                      aria-label="Házigazda ikon választása"
                     >
                       {member.emoji}
                     </button>
@@ -560,6 +591,44 @@ function HostLobbyView({
                 }`}
               />
             </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Dices className="h-3.5 w-3.5 text-[#FFB800]" />
+                  Random nevek osztása
+                </p>
+                <p className="text-[11px] text-white/55">
+                  Minden új belépő automatikusan vicces random nevet kap (utána átírhatják)
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Random nevek osztása"
+                onClick={() => setAssignRandomNames((v) => !v)}
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                  assignRandomNames ? 'bg-[#FFB800]' : 'bg-white/20'
+                }`}
+              >
+                <div
+                  className={`h-5 w-5 rounded-full bg-white transition ${
+                    assignRandomNames ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            {onAssignRandomNamesNow && guestMemberCount > 0 && (
+              <button
+                type="button"
+                onClick={onAssignRandomNamesNow}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#FFB800]/35 bg-[#FFB800]/10 py-2 text-[11px] font-extrabold text-[#FFB800] active:scale-[0.98]"
+              >
+                <Dices className="h-3.5 w-3.5" />
+                Új random nevek osztása a vendégeknek
+              </button>
+            )}
           </div>
         </section>
 
@@ -785,6 +854,98 @@ function HostLobbyView({
                   />
                 </button>
               </div>
+
+              <div className="space-y-2 border-t border-white/10 pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold text-white">
+                      ✍️ Mindenki tippelhet egyszerre
+                    </p>
+                    <p className="text-[10px] text-white/55">
+                      Mindenki beírhatja az előadót és címet; nincs 5 zseton korlát!
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Mindenki tippelhet egyszerre"
+                    onClick={() => setAllowEveryoneGuess((v) => !v)}
+                    className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition ${
+                      allowEveryoneGuess ? 'bg-[#1DB954]' : 'bg-white/20'
+                    }`}
+                  >
+                    <div
+                      className={`h-5 w-5 rounded-full bg-white transition ${
+                        allowEveryoneGuess ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {allowEveryoneGuess && (
+                  <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEveryoneGuessWinnerLimit(null)}
+                        className={`rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+                          everyoneGuessWinnerLimit === null
+                            ? 'border-[#1DB954] bg-[#1DB954]/20 text-[#1DB954]'
+                            : 'border-white/15 bg-white/5 text-white/70'
+                        }`}
+                      >
+                        ♾️ Limit nélküli
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEveryoneGuessWinnerLimit((prev) => prev ?? 3)
+                        }
+                        className={`rounded-lg border py-1.5 text-[11px] font-extrabold transition ${
+                          everyoneGuessWinnerLimit !== null
+                            ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                            : 'border-white/15 bg-white/5 text-white/70'
+                        }`}
+                      >
+                        ⚡ Első N leggyorsabb
+                      </button>
+                    </div>
+                    {everyoneGuessWinnerLimit !== null && (
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-white/75">
+                          Hány leggyorsabb kapjon +1 🪙-t:
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEveryoneGuessWinnerLimit((prev) =>
+                                Math.max(1, (prev ?? 3) - 1)
+                              )
+                            }
+                            className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 font-black text-white"
+                          >
+                            −
+                          </button>
+                          <span className="w-6 text-center text-xs font-black text-[#FFB800]">
+                            {everyoneGuessWinnerLimit}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEveryoneGuessWinnerLimit((prev) =>
+                                Math.min(10, (prev ?? 3) + 1)
+                              )
+                            }
+                            className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 font-black text-white"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -904,12 +1065,21 @@ function HostLobbyView({
         onResetYear={(tid) => setYearOverridesState(removeYearOverride(tid))}
         onClose={() => setShowYearEditor(false)}
       />
+
+      <EmojiPickerModal
+        isOpen={showHostEmojiPicker}
+        selectedEmoji={hostMember?.emoji || '🦊'}
+        takenEmojis={hostTakenEmojis}
+        onSelect={(nextEmoji) => onUpdateHostProfile({ emoji: nextEmoji })}
+        onClose={() => setShowHostEmojiPicker(false)}
+      />
     </div>
   );
 }
 
 function GuestLobbyView({
   initialRoomCode = '',
+  initialAssignRandomNames = false,
   myClientId,
   initialProfile,
   lobby,
@@ -928,23 +1098,53 @@ function GuestLobbyView({
   onReconnect,
 }: GuestLobbyProps) {
   const [codeInput, setCodeInput] = useState(initialRoomCode.toUpperCase());
-  const [name, setName] = useState(initialProfile.name);
-  const [emoji, setEmoji] = useState(initialProfile.emoji);
+  const [name, setName] = useState(
+    isInvalidPlayerName(initialProfile.name) ? '' : initialProfile.name
+  );
+  const [emoji, setEmoji] = useState(() =>
+    pickFirstAvailableEmoji([], initialProfile.emoji)
+  );
   const [color] = useState(
     initialProfile.color || COLOR_CHOICES[Math.floor(Math.random() * COLOR_CHOICES.length)]
   );
   const [submitted, setSubmitted] = useState(Boolean(lobby));
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameInputFocused, setNameInputFocused] = useState(false);
 
-  const isInLobby = Boolean(
-    lobby?.members.some((m) => m.clientId === myClientId)
-  );
+  const myMember = lobby?.members.find((m) => m.clientId === myClientId);
+  const isInLobby = Boolean(myMember);
+  const takenEmojis =
+    lobby?.members
+      .filter((m) => m.clientId !== myClientId)
+      .map((m) => m.emoji) ?? [];
+
+  useEffect(() => {
+    if (!myMember) return;
+    if (myMember.emoji && myMember.emoji !== emoji) {
+      setEmoji(myMember.emoji);
+    }
+    if (!nameInputFocused && myMember.name && myMember.name !== name) {
+      setName(myMember.name);
+      setNameError(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myMember?.name, myMember?.emoji, nameInputFocused]);
 
   const handleSubmitJoin = () => {
     const cleaned = codeInput.trim().toUpperCase();
     if (cleaned.length < 4) return;
+    const trimmedName = name.trim();
+    if (!initialAssignRandomNames && isInvalidPlayerName(trimmedName)) {
+      setNameError(
+        'Adj meg egy valódi nevet (min. 2 karakter, nem lehet „Játékos”)!'
+      );
+      return;
+    }
+    setNameError(null);
     setSubmitted(true);
     onJoinRoom(cleaned, {
-      name: name.trim() || 'Játékos',
+      name: trimmedName,
       emoji,
       color,
     });
@@ -1004,29 +1204,46 @@ function GuestLobbyView({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  const idx = EMOJI_CHOICES.indexOf(emoji);
-                  setEmoji(EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length]);
-                }}
+                onClick={() => setShowEmojiPicker(true)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-[#0E0A1A] text-3xl active:scale-90"
-                title="Emoji váltása"
+                title="Ikon választása"
+                aria-label="Ikon választása"
               >
                 {emoji}
               </button>
               <label className="min-w-0 flex-1">
                 <span className="text-xs font-bold uppercase tracking-wider text-white/60">
-                  Neved
+                  {initialAssignRandomNames ? 'Neved (opcionális)' : 'Neved *'}
                 </span>
                 <input
                   type="text"
                   value={name}
                   maxLength={18}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Add meg a neved..."
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (nameError) setNameError(null);
+                  }}
+                  placeholder={
+                    initialAssignRandomNames
+                      ? 'Automatikus random név...'
+                      : 'Add meg a neved...'
+                  }
                   className="mt-1 w-full rounded-2xl border border-white/15 bg-[#0E0A1A] px-3.5 py-2.5 text-sm font-bold text-white focus:border-[#FF2E93] focus:outline-none"
                 />
               </label>
             </div>
+
+            {initialAssignRandomNames && (
+              <p className="rounded-xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-3 py-2 text-[11px] font-semibold text-amber-100">
+                🎲 A Házigazda random nevet oszt csatlakozáskor — belépés után a váróteremben átírhatod!
+              </p>
+            )}
+
+            {nameError && (
+              <p className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-100">
+                {nameError}
+              </p>
+            )}
 
             {onChangeConnectionMode && (
               <div className="border-t border-white/10 pt-3">
@@ -1106,29 +1323,43 @@ function GuestLobbyView({
           )}
 
           {/* Profile tweak in lobby */}
-          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#1A1230] p-3">
-            <button
-              type="button"
-              onClick={() => {
-                const idx = EMOJI_CHOICES.indexOf(emoji);
-                const nextEmoji = EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length];
-                setEmoji(nextEmoji);
-                onUpdateGuestProfile({ emoji: nextEmoji });
-              }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0E0A1A] text-2xl"
-            >
-              {emoji}
-            </button>
-            <input
-              type="text"
-              value={name}
-              maxLength={18}
-              onChange={(e) => {
-                setName(e.target.value);
-                onUpdateGuestProfile({ name: e.target.value });
-              }}
-              className="min-w-0 flex-1 bg-transparent text-sm font-bold text-white focus:outline-none"
-            />
+          <div className="space-y-1.5 rounded-2xl border border-white/10 bg-[#1A1230] p-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker(true)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0E0A1A] text-2xl ring-1 ring-white/15 active:scale-90"
+                aria-label="Ikon választása"
+              >
+                {emoji}
+              </button>
+              <input
+                type="text"
+                value={name}
+                maxLength={18}
+                onFocus={() => setNameInputFocused(true)}
+                onBlur={() => setNameInputFocused(false)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setName(val);
+                  if (isInvalidPlayerName(val)) {
+                    setNameError(
+                      'A név legalább 2 karakter legyen, és nem lehet „Játékos”!'
+                    );
+                  } else {
+                    setNameError(null);
+                    onUpdateGuestProfile({ name: val.trim() });
+                  }
+                }}
+                placeholder="Neved..."
+                className="min-w-0 flex-1 bg-transparent text-sm font-bold text-white focus:outline-none"
+              />
+            </div>
+            {nameError && (
+              <p className="text-[11px] font-semibold text-rose-200">
+                {nameError}
+              </p>
+            )}
           </div>
 
           {lobby && (
@@ -1177,6 +1408,15 @@ function GuestLobbyView({
                       }`
                     : 'Zsetonok KI'}
                 </p>
+                {lobby.settings.allowEveryoneGuess && (
+                  <p>
+                    ✍️ <strong>Mindenki tippelhet:</strong>{' '}
+                    {lobby.settings.everyoneGuessWinnerLimit
+                      ? `Első ${lobby.settings.everyoneGuessWinnerLimit} leggyorsabb kap +1 🪙-t`
+                      : 'Limit nélküli (+1 🪙 mindenkinek, aki eltalálja)'}
+                    {' '}• nincs 5 zseton korlát
+                  </p>
+                )}
                 {((lobby.settings.turnTimerSeconds ?? 0) > 0 ||
                   (lobby.settings.stealTimerSeconds ?? 0) > 0) && (
                   <p>
@@ -1214,6 +1454,19 @@ function GuestLobbyView({
           )}
         </div>
       )}
+
+      <EmojiPickerModal
+        isOpen={showEmojiPicker}
+        selectedEmoji={emoji}
+        takenEmojis={takenEmojis}
+        onSelect={(nextEmoji) => {
+          setEmoji(nextEmoji);
+          if (submitted) {
+            onUpdateGuestProfile({ emoji: nextEmoji });
+          }
+        }}
+        onClose={() => setShowEmojiPicker(false)}
+      />
     </div>
   );
 }

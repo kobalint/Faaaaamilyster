@@ -28,6 +28,7 @@ export interface SpotifyDevice {
   name: string;
   type: string;
   is_active: boolean;
+  is_restricted?: boolean;
   volume_percent: number | null;
 }
 
@@ -64,10 +65,22 @@ export interface TrackGuess {
   title: string;
 }
 
+export interface PlayerGuessEntry extends TrackGuess {
+  submittedAt: number;
+}
+
 export interface AutoGuessResult {
   artistMatched: boolean;
   titleMatched: boolean;
   bothMatched: boolean;
+}
+
+export interface PlayerGuessOutcome {
+  guess: TrackGuess;
+  autoResult: AutoGuessResult;
+  bonusTokenAwarded: boolean;
+  speedRank: number | null;
+  excludedByLimit: boolean;
 }
 
 export interface RevealOutcome {
@@ -77,6 +90,7 @@ export interface RevealOutcome {
   bonusTokenAwarded: boolean;
   autoGuessResult?: AutoGuessResult;
   stealTokenRefunded?: boolean;
+  playerGuessOutcomes?: Record<string, PlayerGuessOutcome>;
 }
 
 export interface RoundHistoryEntry {
@@ -88,6 +102,7 @@ export interface RoundHistoryEntry {
   attemptedStealerIds: string[];
   bonusTokenAwarded: boolean;
   artistTitleMatched: boolean;
+  bonusWinnerIds?: string[];
 }
 
 export type AppThemeId = 'neon' | 'grinch' | 'santa';
@@ -110,6 +125,9 @@ export interface GameSettings {
   keepPlayingOnReveal?: boolean;
   turnTimerSeconds?: TurnTimerSeconds;
   stealTimerSeconds?: StealTimerSeconds;
+  allowEveryoneGuess?: boolean;
+  everyoneGuessWinnerLimit?: number | null;
+  assignRandomNames?: boolean;
 }
 
 export type TurnPhase = 'ready' | 'listening' | 'steal' | 'reveal' | 'gameover';
@@ -124,6 +142,7 @@ export interface GameState {
   currentTrack: Track | null;
   selectedSlotIndex: number | null;
   currentGuess: TrackGuess | null;
+  playerGuesses?: Record<string, PlayerGuessEntry>;
   stealAttempts: StealAttempt[];
   revealOutcome: RevealOutcome | null;
   turnPhase: TurnPhase;

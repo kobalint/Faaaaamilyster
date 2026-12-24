@@ -84,8 +84,19 @@ export function computeMatchStatsAndAwards(
         }
       }
 
-      if (round.bonusTokenAwarded || round.artistTitleMatched) {
+      if (
+        !Array.isArray(round.bonusWinnerIds) &&
+        (round.bonusTokenAwarded || round.artistTitleMatched)
+      ) {
         activeStats.bonusGuesses += 1;
+      }
+    }
+
+    if (Array.isArray(round.bonusWinnerIds)) {
+      for (const winnerId of new Set(round.bonusWinnerIds)) {
+        if (statsByPlayerId[winnerId]) {
+          statsByPlayerId[winnerId].bonusGuesses += 1;
+        }
       }
     }
 

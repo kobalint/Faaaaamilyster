@@ -629,4 +629,136 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     await guest1.leave();
     await host.closeRoom();
   });
+
+  it('enforces everyone-guess spoiler safety, random names toggle, no Játékos default, and unique emojis', async () => {
+    const hub = createInMemoryTransportHub();
+    let hostLobby = null as LobbyState | null;
+    let hostPublic = null as PublicGameState | null;
+    let guest1Public = null as PublicGameState | null;
+    let guest1Error = null as string | null;
+    let guest2Error = null as string | null;
+
+    const host = new HostSessionController({
+      roomCode: 'EGRN',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: {
+        ...BASE_SETTINGS,
+        allowEveryoneGuess: true,
+        everyoneGuessWinnerLimit: null,
+        assignRandomNames: false,
+      },
+      tracks: DEMO_TRACKS.slice(0, 15),
+      transport: hub.connect('peer-host'),
+      playbackHandlers: makeNoopPlayback(),
+      onLobbyChange: (l) => {
+        hostLobby = l;
+      },
+      onPublicStateChange: (s) => {
+        hostPublic = s;
+      },
+    });
+
+    // Rejects "Játékos" when assignRandomNames is false
+    const badGuest = new GuestSessionController({
+      roomCode: 'EGRN',
+      clientId: 'bad-1',
+      profile: { name: 'Játékos', emoji: '🦊', color: '#00E5FF' },
+      transportFactory: () => hub.connect('peer-bad'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+      onErrorToast: (msg) => {
+        guest1Error = msg;
+      },
+    });
+    expect(guest1Error).toContain('Játékos');
+    expect(hostLobby?.members).toHaveLength(1);
+    await badGuest.leave();
+
+    // Enable assignRandomNames: every newly joining guest automatically receives a unique random name
+    host.updateRoomPreferences({ assignRandomNames: true });
+
+    const guest1 = new GuestSessionController({
+      roomCode: 'EGRN',
+      clientId: 'guest-1',
+      profile: { name: '', emoji: '🦊', color: '#00E5FF' }, // collides with host emoji 🦊!
+      transportFactory: () => hub.connect('peer-g1'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        guest1Public = s;
+      },
+      onConnectionChange: () => undefined,
+      onErrorToast: (msg) => {
+        guest1Error = msg;
+      },
+    });
+
+    const g1Member = hostLobby?.members.find((m) => m.clientId === 'guest-1');
+    expect(g1Member?.name).toBeTruthy();
+    expect(g1Member?.name).not.toBe('Játékos');
+    expect(g1Member?.emoji).not.toBe('🦊'); // auto-reassigned to unique free icon!
+
+    // Guest 1 cannot switch to host's taken emoji 🦊
+    guest2Error = null;
+    guest1.updateProfile({ name: 'Apa', emoji: '🦊', color: '#00E5FF' });
+    const g1AfterRename = hostLobby?.members.find((m) => m.clientId === 'guest-1');
+    expect(g1AfterRename?.name).toBe('Apa');
+    expect(g1AfterRename?.emoji).not.toBe('🦊');
+
+    // Guest 2 joins with random name as well
+    const guest2 = new GuestSessionController({
+      roomCode: 'EGRN',
+      clientId: 'guest-2',
+      profile: { name: 'CustomIgnoralt', emoji: g1AfterRename!.emoji, color: '#FFB800' },
+      transportFactory: () => hub.connect('peer-g2'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+      onErrorToast: (msg) => {
+        guest2Error = msg;
+      },
+    });
+    const g2Member = hostLobby?.members.find((m) => m.clientId === 'guest-2');
+    expect(g2Member?.name).not.toBe('CustomIgnoralt');
+    expect(g2Member?.emoji).not.toBe(g1AfterRename!.emoji);
+    expect(guest2Error).toBeTruthy();
+
+    // Start game & test spoiler-free simultaneous guesses
+    host.startGame();
+    host.dispatchLocalAction({ type: 'START_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+
+    guest1.sendAction({
+      type: 'SUBMIT_PLAYER_GUESS',
+      clientId: 'guest-1',
+      guess: { artist: 'Titkos Előadó', title: 'Titkos Cím' },
+    });
+
+    // During listening: ID is recorded in submittedGuessPlayerIds, but guess text is HIDDEN!
+    expect(hostPublic?.submittedGuessPlayerIds).toContain('guest-1');
+    expect(guest1Public?.playerGuesses).toEqual({});
+
+    host.dispatchLocalAction({
+      type: 'CONFIRM_PLACEMENT',
+      clientId: 'host-1',
+      slotIndex: 0,
+    });
+    expect(hostPublic?.turnPhase).toBe('steal');
+    expect(guest1Public?.playerGuesses).toEqual({});
+
+    guest1.sendAction({ type: 'PASS_STEAL', clientId: 'guest-1' });
+    guest2.sendAction({ type: 'PASS_STEAL', clientId: 'guest-2' });
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+
+    expect(hostPublic?.turnPhase).toBe('reveal');
+    expect(guest1Public?.playerGuesses['guest-1']).toEqual({
+      artist: 'Titkos Előadó',
+      title: 'Titkos Cím',
+    });
+
+    await guest1.leave();
+    await guest2.leave();
+    await host.closeRoom();
+  });
 });

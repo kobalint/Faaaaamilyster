@@ -13,9 +13,11 @@ import {
   overrideCurrentTrackYearOnReveal,
   revealAndScore,
   skipTrackWithToken,
+  submitPlayerGuess,
   toggleBonusTokenOnReveal,
   toggleStealAttempt,
 } from './engine';
+import { computeMatchStatsAndAwards } from './awards';
 import type { GameSettings, PlayerSetupInput, Track } from '../types/game';
 
 function makeTrack(id: string, year: number): Track {
@@ -425,5 +427,68 @@ describe('Hitster game engine flow', () => {
     expect(corrected.revealOutcome?.stealerPlayerId).toBeNull();
     expect(corrected.revealOutcome?.stealTokenRefunded).toBe(false);
     expect(corrected.players[1].tokens).toBe(2);
+  });
+
+  it('evaluates allowEveryoneGuess with NO 5-token cap and respects optional fastest-N limit', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`eg${i}`, 1980 + i)),
+      {
+        ...SETTINGS,
+        allowEveryoneGuess: true,
+        everyoneGuessWinnerLimit: null,
+      }
+    );
+    state = {
+      ...state,
+      players: state.players.map((p) => ({ ...p, tokens: 6 })), // already above 5!
+      currentTrack: {
+        ...makeTrack('q-all', 1975),
+        artists: 'Queen',
+        title: 'Radio Ga Ga',
+      },
+      selectedSlotIndex: 0,
+      turnPhase: 'listening',
+    };
+
+    state = submitPlayerGuess(state, 'p3', { artist: 'Queen', title: 'Radio Ga Ga' }, 100);
+    state = submitPlayerGuess(state, 'p1', { artist: 'Queen', title: 'Radio Ga Ga' }, 200);
+    state = submitPlayerGuess(state, 'p2', { artist: 'Queen', title: 'Radio Ga Ga' }, 300);
+
+    const revealedUnlimited = revealAndScore(state);
+    // Unlimited mode: ALL 3 earn +1 token beyond 5!
+    expect(revealedUnlimited.players.map((p) => p.tokens)).toEqual([7, 7, 7]);
+    expect(revealedUnlimited.roundHistory?.[0].bonusWinnerIds).toEqual(
+      expect.arrayContaining(['p1', 'p2', 'p3'])
+    );
+
+    // Awards count non-active winners too!
+    const { awards, statsByPlayerId } = computeMatchStatsAndAwards(
+      revealedUnlimited.players,
+      revealedUnlimited.roundHistory
+    );
+    expect(awards.some((a) => a.title === 'Élő Zenolexikon')).toBe(true);
+    expect(statsByPlayerId['p3'].bonusGuesses).toBe(1);
+    expect(statsByPlayerId['p2'].bonusGuesses).toBe(1);
+
+    // Now test everyoneGuessWinnerLimit: 2 -> only p3 (#1) and p1 (#2) earn +1
+    const limitedState = {
+      ...state,
+      settings: { ...state.settings, everyoneGuessWinnerLimit: 2 },
+    };
+    const revealedLimited = revealAndScore(limitedState);
+    expect(revealedLimited.players.find((p) => p.id === 'p3')?.tokens).toBe(7);
+    expect(revealedLimited.players.find((p) => p.id === 'p1')?.tokens).toBe(7);
+    expect(revealedLimited.players.find((p) => p.id === 'p2')?.tokens).toBe(6);
+
+    const p2Outcome = revealedLimited.revealOutcome?.playerGuessOutcomes?.['p2'];
+    expect(p2Outcome?.speedRank).toBe(3);
+    expect(p2Outcome?.excludedByLimit).toBe(true);
+
+    // Host manual override can still award p2 beyond 5 tokens!
+    const overridden = toggleBonusTokenOnReveal(revealedLimited, 'p2');
+    expect(overridden.players.find((p) => p.id === 'p2')?.tokens).toBe(7);
+    const overriddenUndo = toggleBonusTokenOnReveal(overridden, 'p2');
+    expect(overriddenUndo.players.find((p) => p.id === 'p2')?.tokens).toBe(6);
   });
 });

@@ -15,8 +15,13 @@ import {
   playTrack,
   resumePlayback,
   seekPlayback,
+  transferPlayback,
 } from '../services/spotifyPlayer';
-import { getAppPrefs, updateAppPrefs } from '../services/storage';
+import {
+  getAppPrefs,
+  updateAppPrefs,
+  type DevicePinMode,
+} from '../services/storage';
 import { impactLight, impactMedium } from '../utils/haptics';
 import { shuffleArray } from '../utils/shuffle';
 import {
@@ -45,9 +50,14 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [devicePinMode, setDevicePinMode] = useState<DevicePinMode>(
+    () => getAppPrefs().devicePinMode
+  );
   const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
     () => getAppPrefs().preferredDeviceId
   );
+  const activeDeviceId =
+    devicePinMode === 'manual' ? preferredDeviceId : undefined;
 
   const [timerSetting, setTimerSetting] = useState<0 | 30 | 60>(0);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -59,10 +69,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     return () => {
       stopDemoSynthGroove();
       if (!isDemo) {
-        pausePlayback(preferredDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId).catch(() => undefined);
       }
     };
-  }, [isDemo, preferredDeviceId]);
+  }, [isDemo, activeDeviceId]);
 
   const startTrack = useCallback(
     async (track: Track, offsetMs: number) => {
@@ -81,11 +91,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
 
       setIsLoading(true);
       try {
-        await playTrack(track.uri, preferredDeviceId, offsetMs);
-        const refreshedDevice = getAppPrefs().preferredDeviceId;
-        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
-          setPreferredDeviceId(refreshedDevice);
-        }
+        await playTrack(track.uri, activeDeviceId, offsetMs);
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -98,7 +104,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         setIsLoading(false);
       }
     },
-    [isDemo, preferredDeviceId, timerSetting]
+    [isDemo, activeDeviceId, timerSetting]
   );
 
   useEffect(() => {
@@ -125,10 +131,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
       if (isDemo) {
         stopDemoSynthGroove();
       } else {
-        pausePlayback(preferredDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId).catch(() => undefined);
       }
     }
-  }, [secondsLeft, isPlaying, revealed, isDemo, preferredDeviceId]);
+  }, [secondsLeft, isPlaying, revealed, isDemo, activeDeviceId]);
 
   const handleTogglePlay = async () => {
     if (!currentTrack) return;
@@ -147,14 +153,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     setIsLoading(true);
     try {
       if (isPlaying) {
-        await pausePlayback(preferredDeviceId);
+        await pausePlayback(activeDeviceId);
         setIsPlaying(false);
       } else {
-        await resumePlayback(preferredDeviceId);
-        const refreshedDevice = getAppPrefs().preferredDeviceId;
-        if (refreshedDevice && refreshedDevice !== preferredDeviceId) {
-          setPreferredDeviceId(refreshedDevice);
-        }
+        await resumePlayback(activeDeviceId);
         setIsPlaying(true);
       }
     } catch {
@@ -184,9 +186,17 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     }
   };
 
-  const handleSelectDevice = (device: SpotifyDevice) => {
+  const handleSelectDevice = (device: SpotifyDevice | null) => {
+    if (!device) {
+      setDevicePinMode('auto');
+      setPreferredDeviceId(undefined);
+      updateAppPrefs({ devicePinMode: 'auto', preferredDeviceId: undefined });
+      return;
+    }
+    setDevicePinMode('manual');
     setPreferredDeviceId(device.id);
-    updateAppPrefs({ preferredDeviceId: device.id });
+    updateAppPrefs({ devicePinMode: 'manual', preferredDeviceId: device.id });
+    transferPlayback(device.id, false).catch(() => undefined);
     if (currentTrack) {
       startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
     }
@@ -200,7 +210,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
           type="button"
           onClick={() => {
             stopDemoSynthGroove();
-            if (!isDemo) pausePlayback(preferredDeviceId).catch(() => undefined);
+            if (!isDemo) pausePlayback(activeDeviceId).catch(() => undefined);
             onExit();
           }}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
@@ -266,7 +276,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
           onSeekDelta={async (delta) => {
             if (isDemo) return;
             const pos = (await getPlaybackPositionMs()) ?? 30000;
-            await seekPlayback(Math.max(0, pos + delta), preferredDeviceId);
+            await seekPlayback(Math.max(0, pos + delta), activeDeviceId);
           }}
           onOpenDevicePicker={!isDemo ? () => setShowDevicePicker(true) : undefined}
         />
@@ -341,6 +351,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
 
       <DevicePicker
         isOpen={showDevicePicker}
+        devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
         onSelectDevice={handleSelectDevice}
         onClose={() => setShowDevicePicker(false)}

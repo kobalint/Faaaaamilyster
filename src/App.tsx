@@ -43,6 +43,7 @@ import {
   playTrack,
   resumePlayback,
   seekPlayback,
+  transferPlayback,
 } from './services/spotifyPlayer';
 import {
   getActiveRoomSession,
@@ -81,7 +82,11 @@ type ViewState =
   | { name: 'game' }
   | { name: 'dj'; tracks: Track[]; settings: GameSettings }
   | { name: 'mp-host-lobby'; roomCode: string }
-  | { name: 'mp-guest-lobby'; initialRoomCode?: string }
+  | {
+      name: 'mp-guest-lobby';
+      initialRoomCode?: string;
+      initialAssignRandomNames?: boolean;
+    }
   | { name: 'mp-game'; role: 'host' | 'guest' };
 
 export function App() {
@@ -104,6 +109,7 @@ export function App() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const sfxMuted = appPrefs.sfxMuted;
   const preferredDeviceId = appPrefs.preferredDeviceId;
+  const devicePinMode = appPrefs.devicePinMode;
   const [showMpDevicePicker, setShowMpDevicePicker] = useState(false);
 
   // Multiplayer state
@@ -129,6 +135,10 @@ export function App() {
   });
   const preferredDeviceRef = useRef(preferredDeviceId);
   preferredDeviceRef.current = preferredDeviceId;
+  const devicePinModeRef = useRef(devicePinMode);
+  devicePinModeRef.current = devicePinMode;
+  const getActiveDeviceId = () =>
+    devicePinModeRef.current === 'manual' ? preferredDeviceRef.current : undefined;
 
   const [mpLobby, setMpLobby] = useState<LobbyState | null>(null);
   const [mpPublicState, setMpPublicState] = useState<PublicGameState | null>(null);
@@ -217,6 +227,7 @@ export function App() {
     const appBasePath = import.meta.env.BASE_URL || '/';
     const roomParam = url.searchParams.get('room');
     const modeParam = url.searchParams.get('mode');
+    const rnameParam = url.searchParams.get('rname');
     if (modeParam && ['auto', 'cloudflare', 'p2p'].includes(modeParam)) {
       const nextMode = normalizeConnectionMode(modeParam);
       setAppPrefs(updateAppPrefs({ connectionMode: nextMode }));
@@ -226,6 +237,7 @@ export function App() {
       setView({
         name: 'mp-guest-lobby',
         initialRoomCode: roomParam.trim().toUpperCase(),
+        initialAssignRandomNames: rnameParam === '1',
       });
     }
 
@@ -271,6 +283,7 @@ export function App() {
           const parsed = new URL(event.url);
           const roomCode = parsed.searchParams.get('room');
           const modeParam = parsed.searchParams.get('mode');
+          const rnameParam = parsed.searchParams.get('rname');
           if (modeParam && ['auto', 'cloudflare', 'p2p'].includes(modeParam)) {
             setAppPrefs(
               updateAppPrefs({ connectionMode: normalizeConnectionMode(modeParam) })
@@ -280,6 +293,7 @@ export function App() {
             setView({
               name: 'mp-guest-lobby',
               initialRoomCode: roomCode.toUpperCase(),
+              initialAssignRandomNames: rnameParam === '1',
             });
           }
         } catch {
@@ -551,12 +565,7 @@ export function App() {
               mpPlaybackPlayingRef.current = true;
               return;
             }
-            await playTrack(track.uri, preferredDeviceRef.current, offsetMs);
-            const fallbackId = getAppPrefs().preferredDeviceId;
-            if (fallbackId && fallbackId !== preferredDeviceRef.current) {
-              preferredDeviceRef.current = fallbackId;
-              setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
-            }
+            await playTrack(track.uri, getActiveDeviceId(), offsetMs);
             mpPlaybackPlayingRef.current = true;
           },
           togglePlay: async (track) => {
@@ -571,22 +580,17 @@ export function App() {
               return;
             }
             if (mpPlaybackPlayingRef.current) {
-              await pausePlayback(preferredDeviceRef.current);
+              await pausePlayback(getActiveDeviceId());
               mpPlaybackPlayingRef.current = false;
             } else {
               try {
-                await resumePlayback(preferredDeviceRef.current);
+                await resumePlayback(getActiveDeviceId());
               } catch {
                 await playTrack(
                   track.uri,
-                  preferredDeviceRef.current,
+                  getActiveDeviceId(),
                   mpSettingsRef.current.startAtMiddle ? 30000 : 0
                 );
-              }
-              const fallbackId = getAppPrefs().preferredDeviceId;
-              if (fallbackId && fallbackId !== preferredDeviceRef.current) {
-                preferredDeviceRef.current = fallbackId;
-                setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
               }
               mpPlaybackPlayingRef.current = true;
             }
@@ -597,12 +601,7 @@ export function App() {
               mpPlaybackPlayingRef.current = true;
               return;
             }
-            await playTrack(track.uri, preferredDeviceRef.current, 0);
-            const fallbackId = getAppPrefs().preferredDeviceId;
-            if (fallbackId && fallbackId !== preferredDeviceRef.current) {
-              preferredDeviceRef.current = fallbackId;
-              setAppPrefs((prev) => ({ ...prev, preferredDeviceId: fallbackId }));
-            }
+            await playTrack(track.uri, getActiveDeviceId(), 0);
             mpPlaybackPlayingRef.current = true;
           },
           seekDelta: async (deltaMs) => {
@@ -610,14 +609,14 @@ export function App() {
             const pos = (await getPlaybackPositionMs()) ?? 30000;
             await seekPlayback(
               Math.max(0, pos + deltaMs),
-              preferredDeviceRef.current
+              getActiveDeviceId()
             );
           },
           pausePlayback: async () => {
             stopDemoSynthGroove();
             mpPlaybackPlayingRef.current = false;
             if (!mpSettingsRef.current.isDemoMode) {
-              await pausePlayback(preferredDeviceRef.current).catch(
+              await pausePlayback(getActiveDeviceId()).catch(
                 () => undefined
               );
             }
@@ -750,9 +749,21 @@ export function App() {
     await handleGuestJoinRoom(session.roomCode, mpProfile);
   };
 
-  const handleSelectMpDevice = (device: SpotifyDevice) => {
-    const next = updateAppPrefs({ preferredDeviceId: device.id });
-    setAppPrefs(next);
+  const handleSelectMpDevice = (device: SpotifyDevice | null) => {
+    if (!device) {
+      devicePinModeRef.current = 'auto';
+      preferredDeviceRef.current = undefined;
+      setAppPrefs(
+        updateAppPrefs({ devicePinMode: 'auto', preferredDeviceId: undefined })
+      );
+      return;
+    }
+    devicePinModeRef.current = 'manual';
+    preferredDeviceRef.current = device.id;
+    setAppPrefs(
+      updateAppPrefs({ devicePinMode: 'manual', preferredDeviceId: device.id })
+    );
+    transferPlayback(device.id, false).catch(() => undefined);
     if (mpPublicState?.turnPhase === 'listening') {
       hostControllerRef.current?.dispatchLocalAction({
         type: 'PLAYBACK_CMD',
@@ -867,6 +878,9 @@ export function App() {
             saveMultiplayerProfile(next);
             hostControllerRef.current?.updateHostProfile(patch);
           }}
+          onAssignRandomNamesNow={() => {
+            hostControllerRef.current?.assignRandomNamesToExistingGuests();
+          }}
           onSetHostPlaying={(isPlaying) => {
             hostControllerRef.current?.setHostPlaying(isPlaying);
           }}
@@ -887,6 +901,7 @@ export function App() {
         <MultiplayerLobbyScreen
           role="guest"
           initialRoomCode={view.initialRoomCode}
+          initialAssignRandomNames={view.initialAssignRandomNames}
           myClientId={myClientId}
           initialProfile={mpProfile}
           lobby={mpLobby}
@@ -971,6 +986,7 @@ export function App() {
 
       <DevicePicker
         isOpen={showMpDevicePicker}
+        devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
         onSelectDevice={handleSelectMpDevice}
         onClose={() => setShowMpDevicePicker(false)}

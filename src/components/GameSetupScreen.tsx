@@ -38,6 +38,12 @@ import {
   saveSharedPlaylistId,
   setYearOverride,
 } from '../services/storage';
+import {
+  isInvalidPlayerName,
+  pickFirstAvailableEmoji,
+  pickUniqueRandomName,
+} from '../utils/playerIdentity';
+import { EmojiPickerModal } from './EmojiPickerModal';
 import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
 
@@ -48,13 +54,11 @@ const PLAYER_PRESETS = [
   { color: '#22C55E', emoji: '🐸' },
   { color: '#A855F7', emoji: '🦄' },
   { color: '#FF7A00', emoji: '🦁' },
-  { color: '#EC4899', emoji: '🌸' },
+  { color: '#EC4899', emoji: '🦋' },
   { color: '#38BDF8', emoji: '🐬' },
   { color: '#84CC16', emoji: '🎸' },
   { color: '#F43F5E', emoji: '🎧' },
 ];
-
-const EMOJI_CHOICES = ['🦊', '🐻', '🚀', '🐸', '🦄', '🦁', '🌸', '🐬', '🎸', '🎧', '👑', '🔥'];
 
 interface GameSetupScreenProps {
   mode: 'board' | 'dj';
@@ -114,6 +118,10 @@ export function GameSetupScreen({
   const [startingTokens, setStartingTokens] = useState(2);
   const [refundTokenOnSuccessfulSteal, setRefundTokenOnSuccessfulSteal] =
     useState(false);
+  const [allowEveryoneGuess, setAllowEveryoneGuess] = useState(false);
+  const [emojiPickerPlayerId, setEmojiPickerPlayerId] = useState<string | null>(
+    null
+  );
   const [turnTimerSeconds, setTurnTimerSeconds] = useState<TurnTimerSeconds>(
     roomPrefs.turnTimerSeconds
   );
@@ -227,30 +235,39 @@ export function GameSetupScreen({
 
   const handleAddPlayer = () => {
     if (players.length >= MAX_PLAYERS) return;
-    const preset = PLAYER_PRESETS[players.length % PLAYER_PRESETS.length];
-    setPlayers((prev) => [
-      ...prev,
-      {
-        id: `p-${Date.now()}-${prev.length + 1}`,
-        name: `${prev.length + 1}. játékos`,
-        ...preset,
-      },
-    ]);
+    setPlayers((prev) => {
+      const preset = PLAYER_PRESETS[prev.length % PLAYER_PRESETS.length];
+      const nextEmoji = pickFirstAvailableEmoji(
+        prev.map((p) => p.emoji),
+        preset.emoji
+      );
+      const nextName = pickUniqueRandomName(prev.map((p) => p.name));
+      return [
+        ...prev,
+        {
+          id: `p-${Date.now()}-${prev.length + 1}`,
+          name: nextName,
+          color: preset.color,
+          emoji: nextEmoji,
+        },
+      ];
+    });
+  };
+
+  const handleAssignRandomNames = () => {
+    setPlayers((prev) => {
+      const used = new Set<string>();
+      return prev.map((p) => {
+        const nextName = pickUniqueRandomName(used);
+        used.add(nextName);
+        return { ...p, name: nextName };
+      });
+    });
   };
 
   const handleRemovePlayer = (id: string) => {
     if (players.length <= 2) return;
     setPlayers((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  const cycleEmoji = (id: string) => {
-    setPlayers((prev) =>
-      prev.map((p) => {
-        if (p.id !== id) return p;
-        const idx = EMOJI_CHOICES.indexOf(p.emoji);
-        return { ...p, emoji: EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length] };
-      })
-    );
   };
 
   const handleChangeYear = (trackId: string, year: number) => {
@@ -277,6 +294,8 @@ export function GameSetupScreen({
       enableTokens,
       startingTokens,
       refundTokenOnSuccessfulSteal,
+      allowEveryoneGuess,
+      everyoneGuessWinnerLimit: null,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
       playlistNames: playlists
@@ -293,6 +312,13 @@ export function GameSetupScreen({
 
     if (mode === 'dj') {
       onStartDjMode(tracks, settings);
+      return;
+    }
+
+    if (players.some((p) => isInvalidPlayerName(p.name))) {
+      setStartError(
+        'Minden játékosnak adj meg egy valódi nevet (nem lehet üres vagy „Játékos”)!'
+      );
       return;
     }
 
@@ -493,21 +519,31 @@ export function GameSetupScreen({
         {/* 2. Players (only in Board mode) */}
         {mode === 'board' && (
           <section className="rounded-3xl border border-white/10 bg-[#1A1230] p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-white/85">
                 <Users className="h-4 w-4 text-[#FF2E93]" />
                 2. Játékosok ({players.length}/{MAX_PLAYERS})
               </h3>
-              {players.length < MAX_PLAYERS && (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={handleAddPlayer}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#FF2E93]/20 px-2.5 py-1 text-xs font-bold text-[#FF2E93]"
+                  onClick={handleAssignRandomNames}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#00E5FF]/35 bg-[#00E5FF]/15 px-2 py-1 text-[11px] font-bold text-cyan-200"
+                  title="Vicces random nevek osztása"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Új játékos
+                  🎲 Random
                 </button>
-              )}
+                {players.length < MAX_PLAYERS && (
+                  <button
+                    type="button"
+                    onClick={handleAddPlayer}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#FF2E93]/20 px-2.5 py-1 text-xs font-bold text-[#FF2E93]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Új játékos
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="mt-3 space-y-2">
@@ -518,10 +554,10 @@ export function GameSetupScreen({
                 >
                   <button
                     type="button"
-                    onClick={() => cycleEmoji(player.id)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition active:scale-90"
+                    onClick={() => setEmojiPickerPlayerId(player.id)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl ring-1 ring-white/15 transition active:scale-90"
                     style={{ backgroundColor: `${player.color}25` }}
-                    title="Emoji váltása"
+                    title="Egyedi ikon választása"
                   >
                     {player.emoji}
                   </button>
@@ -651,6 +687,30 @@ export function GameSetupScreen({
                       />
                     </button>
                   </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        Mindenki szerezhet tipp-zsetont (+1 🪙)
+                      </p>
+                      <p className="text-[11px] text-white/55">
+                        Felfedéskor mindenkinél adható +1 🪙 limit nélkül.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAllowEveryoneGuess((v) => !v)}
+                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                        allowEveryoneGuess ? 'bg-[#FF2E93]' : 'bg-white/20'
+                      }`}
+                    >
+                      <div
+                        className={`h-5 w-5 rounded-full bg-white transition ${
+                          allowEveryoneGuess ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -753,6 +813,25 @@ export function GameSetupScreen({
         onChangeYear={handleChangeYear}
         onResetYear={handleResetYear}
         onClose={() => setShowYearEditor(false)}
+      />
+
+      <EmojiPickerModal
+        isOpen={emojiPickerPlayerId !== null}
+        selectedEmoji={
+          players.find((p) => p.id === emojiPickerPlayerId)?.emoji ?? '🦊'
+        }
+        takenEmojis={players
+          .filter((p) => p.id !== emojiPickerPlayerId)
+          .map((p) => p.emoji)}
+        onSelect={(emoji) => {
+          if (!emojiPickerPlayerId) return;
+          setPlayers((prev) =>
+            prev.map((p) =>
+              p.id === emojiPickerPlayerId ? { ...p, emoji } : p
+            )
+          );
+        }}
+        onClose={() => setEmojiPickerPlayerId(null)}
       />
     </div>
   );

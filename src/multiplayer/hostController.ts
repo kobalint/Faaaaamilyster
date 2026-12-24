@@ -10,9 +10,15 @@ import {
   overrideCurrentTrackYearOnReveal,
   revealAndScore,
   skipTrackWithToken,
+  submitPlayerGuess,
   toggleBonusTokenOnReveal,
   toggleStealAttempt,
 } from '../game/engine';
+import {
+  isInvalidPlayerName,
+  pickFirstAvailableEmoji,
+  pickUniqueRandomName,
+} from '../utils/playerIdentity';
 import type {
   AppThemeId,
   GameSettings,
@@ -287,7 +293,58 @@ export class HostSessionController {
     this.syncAll();
   }
 
+  private getUsedEmojis(excludeClientId?: string): Set<string> {
+    const used = new Set<string>();
+    for (const m of this.members) {
+      if (m.clientId !== excludeClientId && m.emoji) used.add(m.emoji);
+    }
+    for (const req of this.pendingJoinRequests.values()) {
+      if (req.clientId !== excludeClientId && req.emoji) used.add(req.emoji);
+    }
+    if (this.gameState) {
+      for (const p of this.gameState.players) {
+        if (p.id !== excludeClientId && p.emoji) used.add(p.emoji);
+      }
+    }
+    return used;
+  }
+
+  private getUsedNames(excludeClientId?: string): Set<string> {
+    const used = new Set<string>();
+    for (const m of this.members) {
+      if (m.clientId !== excludeClientId && m.name) used.add(m.name);
+    }
+    for (const req of this.pendingJoinRequests.values()) {
+      if (req.clientId !== excludeClientId && req.name) used.add(req.name);
+    }
+    if (this.gameState) {
+      for (const p of this.gameState.players) {
+        if (p.id !== excludeClientId && p.name) used.add(p.name);
+      }
+    }
+    return used;
+  }
+
+  assignRandomNamesToExistingGuests(): void {
+    const hostMember = this.members.find((m) => m.isHost);
+    const used = new Set<string>(hostMember?.name ? [hostMember.name] : []);
+    this.members = this.members.map((m) => {
+      if (m.isHost) return m;
+      const nextName = pickUniqueRandomName(used);
+      used.add(nextName);
+      return { ...m, name: nextName };
+    });
+    this.syncAll();
+  }
+
   updateHostProfile(patch: { name?: string; emoji?: string; color?: string }): void {
+    if (patch.emoji !== undefined) {
+      const usedEmojis = this.getUsedEmojis(this.hostClientId);
+      if (usedEmojis.has(patch.emoji)) {
+        this.onErrorToast?.('Ezt az ikont már használja valaki más!');
+        return;
+      }
+    }
     this.members = this.members.map((m) =>
       m.isHost
         ? {
@@ -315,6 +372,9 @@ export class HostSessionController {
     turnTimerSeconds?: TurnTimerSeconds;
     stealTimerSeconds?: StealTimerSeconds;
     refundTokenOnSuccessfulSteal?: boolean;
+    allowEveryoneGuess?: boolean;
+    everyoneGuessWinnerLimit?: number | null;
+    assignRandomNames?: boolean;
   }): void {
     this.settings = { ...this.settings, ...patch };
     if (this.gameState) {
@@ -581,6 +641,30 @@ export class HostSessionController {
             return;
           }
 
+          const usedNames = this.getUsedNames(action.clientId);
+          const usedEmojis = this.getUsedEmojis(action.clientId);
+
+          let resolvedName = action.name.trim();
+          if (this.settings.assignRandomNames) {
+            resolvedName = pickUniqueRandomName(usedNames);
+          } else if (isInvalidPlayerName(resolvedName)) {
+            this.sendError(
+              action.clientId,
+              fromPeerId,
+              'Adj meg egy valódi nevet (min. 2 karakter, nem lehet „Játékos”)!'
+            );
+            return;
+          }
+
+          const assignedEmoji = pickFirstAvailableEmoji(usedEmojis, action.emoji);
+          if (action.emoji && assignedEmoji !== action.emoji) {
+            this.sendError(
+              action.clientId,
+              fromPeerId,
+              `${action.emoji} már foglalt volt, ezért a(z) ${assignedEmoji} ikont kaptad — a váróteremben válthatsz másik szabadra!`
+            );
+          }
+
           const fallbackColor =
             GUEST_COLORS[
               (this.gameState.players.length + this.pendingJoinRequests.size) %
@@ -589,8 +673,8 @@ export class HostSessionController {
           this.pendingJoinRequests.set(action.clientId, {
             clientId: action.clientId,
             peerId: fromPeerId,
-            name: action.name.trim() || `${this.gameState.players.length + 1}. játékos`,
-            emoji: action.emoji || '🎧',
+            name: resolvedName,
+            emoji: assignedEmoji,
             color: action.color || fallbackColor,
             requestedAt: Date.now(),
           });
@@ -608,6 +692,30 @@ export class HostSessionController {
           return;
         }
 
+        const usedNames = this.getUsedNames(action.clientId);
+        const usedEmojis = this.getUsedEmojis(action.clientId);
+
+        let resolvedName = action.name.trim();
+        if (this.settings.assignRandomNames) {
+          resolvedName = pickUniqueRandomName(usedNames);
+        } else if (isInvalidPlayerName(resolvedName)) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'Adj meg egy valódi nevet (min. 2 karakter, nem lehet „Játékos”)!'
+          );
+          return;
+        }
+
+        const assignedEmoji = pickFirstAvailableEmoji(usedEmojis, action.emoji);
+        if (action.emoji && assignedEmoji !== action.emoji) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            `${action.emoji} már foglalt volt, ezért a(z) ${assignedEmoji} ikont kaptad — a váróteremben válthatsz másik szabadra!`
+          );
+        }
+
         const fallbackColor =
           GUEST_COLORS[(this.members.length - 1) % GUEST_COLORS.length];
         this.members = [
@@ -615,8 +723,8 @@ export class HostSessionController {
           {
             clientId: action.clientId,
             peerId: fromPeerId,
-            name: action.name.trim() || `${this.members.length + 1}. játékos`,
-            emoji: action.emoji || '🎧',
+            name: resolvedName,
+            emoji: assignedEmoji,
             color: action.color || fallbackColor,
             isHost: false,
             isPlaying: true,
@@ -628,13 +736,33 @@ export class HostSessionController {
       }
 
       case 'UPDATE_PROFILE': {
+        const usedEmojis = this.getUsedEmojis(action.clientId);
         const pending = this.pendingJoinRequests.get(action.clientId);
+        const trimmedName = action.name.trim();
+
+        if (isInvalidPlayerName(trimmedName)) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'A név nem lehet üres vagy „Játékos”!'
+          );
+        }
+        const emojiTaken = Boolean(action.emoji && usedEmojis.has(action.emoji));
+        if (emojiTaken) {
+          this.sendError(
+            action.clientId,
+            fromPeerId,
+            'Ezt az ikont már használja valaki más!'
+          );
+        }
+
         if (pending) {
           this.pendingJoinRequests.set(action.clientId, {
             ...pending,
             peerId: fromPeerId ?? pending.peerId,
-            name: action.name.trim() || pending.name,
-            emoji: action.emoji || pending.emoji,
+            name: !isInvalidPlayerName(trimmedName) ? trimmedName : pending.name,
+            emoji:
+              action.emoji && !emojiTaken ? action.emoji : pending.emoji,
             color: action.color || pending.color,
           });
           this.syncGameOnly();
@@ -645,8 +773,8 @@ export class HostSessionController {
             ? {
                 ...m,
                 peerId: fromPeerId ?? m.peerId,
-                name: action.name.trim() || m.name,
-                emoji: action.emoji || m.emoji,
+                name: !isInvalidPlayerName(trimmedName) ? trimmedName : m.name,
+                emoji: action.emoji && !emojiTaken ? action.emoji : m.emoji,
                 color: action.color || m.color,
                 connected: true,
               }
@@ -852,10 +980,37 @@ export class HostSessionController {
         return;
       }
 
+      case 'SUBMIT_PLAYER_GUESS': {
+        if (
+          this.gameState.turnPhase !== 'listening' &&
+          this.gameState.turnPhase !== 'steal'
+        ) {
+          return;
+        }
+        const next = submitPlayerGuess(
+          this.gameState,
+          action.clientId,
+          action.guess,
+          Date.now()
+        );
+        if (next === this.gameState) return;
+        this.gameState = next;
+        this.syncGameOnly();
+        return;
+      }
+
       case 'TOGGLE_BONUS_TOKEN': {
-        if (!this.isHostOrActive(action.clientId)) return;
         if (this.gameState.turnPhase !== 'reveal') return;
-        this.gameState = toggleBonusTokenOnReveal(this.gameState);
+        const active = this.gameState.players[this.gameState.currentPlayerIndex];
+        const isHostAction = action.clientId === this.hostClientId;
+        const isSelfActiveAction =
+          action.clientId === active?.id &&
+          (!action.targetPlayerId || action.targetPlayerId === active?.id);
+        if (!isHostAction && !isSelfActiveAction) return;
+        this.gameState = toggleBonusTokenOnReveal(
+          this.gameState,
+          action.targetPlayerId
+        );
         this.syncGameOnly();
         return;
       }
