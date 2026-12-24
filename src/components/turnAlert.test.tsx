@@ -454,12 +454,38 @@ describe('Active turn visual alert rendering', () => {
       <DevicePicker
         isOpen={true}
         devicePinMode="auto"
+        platformOverride="web"
         onSelectDevice={() => undefined}
         onClose={() => undefined}
       />
     );
     expect(deviceHtml).toContain('Aktív Spotify eszköz követése');
-    expect(deviceHtml).toContain('Sonos');
+    expect(deviceHtml).toContain('Android APK-t');
+
+    const deviceIosHtml = renderToStaticMarkup(
+      <DevicePicker
+        isOpen={true}
+        devicePinMode="auto"
+        platformOverride="ios"
+        onSelectDevice={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(deviceIosHtml).toContain('Sonos AirPlay 2 mód');
+    expect(deviceIosHtml).toContain('Váltás az iPhone-ra (AirPlay 2-höz)');
+
+    const deviceAndroidHtml = renderToStaticMarkup(
+      <DevicePicker
+        isOpen={true}
+        devicePinMode="auto"
+        platformOverride="android-apk"
+        onSelectDevice={() => undefined}
+        onSelectSonosSpeaker={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(deviceAndroidHtml).toContain('Helyi Sonos hangszóró (Wi-Fi)');
+    expect(deviceAndroidHtml).toContain('Sonos IP (pl. 192.168.1.50)');
 
     const guestRandomHtml = renderToStaticMarkup(
       <MultiplayerLobbyScreen

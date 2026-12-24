@@ -9,6 +9,7 @@ import type {
 import type { RoomMember } from '../multiplayer/protocol';
 import { DEFAULT_STEAL_BANNER_TEXT, normalizeThemeId } from '../theme/themes';
 import { isInvalidPlayerName } from '../utils/playerIdentity';
+import type { LocalSonosSpeaker } from './sonosLocal';
 
 export interface SpotifyTokens {
   accessToken: string;
@@ -22,12 +23,13 @@ export interface PkceSession {
 }
 
 export type ConnectionMode = 'auto' | 'cloudflare' | 'p2p';
-export type DevicePinMode = 'auto' | 'manual';
+export type DevicePinMode = 'auto' | 'manual' | 'sonos-local';
 
 export interface AppPrefs {
   sfxMuted: boolean;
   preferredDeviceId?: string;
   devicePinMode: DevicePinMode;
+  selectedSonosSpeaker?: LocalSonosSpeaker;
   theme: AppThemeId;
   allowGuestCustomTheme: boolean;
   stealBannerText: string;
@@ -229,13 +231,25 @@ export function getAppPrefs(): AppPrefs {
         ? parsed.customCloudflareUrl.trim()
         : undefined;
     // Migrate legacy auto-pinned preferredDeviceId to 'auto' so active Sonos/Connect speakers are followed
+    const validSonos =
+      parsed?.selectedSonosSpeaker &&
+      typeof parsed.selectedSonosSpeaker === 'object' &&
+      typeof parsed.selectedSonosSpeaker.ip === 'string' &&
+      parsed.selectedSonosSpeaker.ip.trim().length > 0
+        ? parsed.selectedSonosSpeaker
+        : undefined;
     const devicePinMode: DevicePinMode =
-      parsed?.devicePinMode === 'manual' ? 'manual' : 'auto';
+      parsed?.devicePinMode === 'sonos-local' && validSonos
+        ? 'sonos-local'
+        : parsed?.devicePinMode === 'manual'
+          ? 'manual'
+          : 'auto';
     return {
       sfxMuted: Boolean(parsed?.sfxMuted),
       preferredDeviceId:
         devicePinMode === 'manual' ? parsed?.preferredDeviceId : undefined,
       devicePinMode,
+      selectedSonosSpeaker: validSonos,
       theme: normalizeThemeId(parsed?.theme),
       allowGuestCustomTheme: Boolean(parsed?.allowGuestCustomTheme),
       stealBannerText:

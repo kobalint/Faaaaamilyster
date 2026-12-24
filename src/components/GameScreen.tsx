@@ -27,6 +27,11 @@ import {
   toggleStealAttempt,
 } from '../game/engine';
 import {
+  isNativeAndroid,
+  pauseSonos,
+  type LocalSonosSpeaker,
+} from '../services/sonosLocal';
+import {
   getPlaybackPositionMs,
   pausePlayback,
   playTrack,
@@ -89,8 +94,15 @@ export function GameScreen({
   const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
     () => getAppPrefs().preferredDeviceId
   );
+  const [selectedSonosSpeaker, setSelectedSonosSpeaker] = useState<
+    LocalSonosSpeaker | undefined
+  >(() => getAppPrefs().selectedSonosSpeaker);
   const activeDeviceId =
     devicePinMode === 'manual' ? preferredDeviceId : undefined;
+  const activeSonosSpeaker =
+    devicePinMode === 'sonos-local' && isNativeAndroid()
+      ? selectedSonosSpeaker ?? null
+      : null;
   const [selectedChallengerId, setSelectedChallengerId] = useState<string | null>(
     null
   );
@@ -121,13 +133,17 @@ export function GameScreen({
     return () => {
       stopDemoSynthGroove();
       if (!isDemo) {
-        pausePlayback(activeDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId, activeSonosSpeaker).catch(() => undefined);
       }
     };
-  }, [isDemo, activeDeviceId]);
+  }, [isDemo, activeDeviceId, activeSonosSpeaker]);
 
   const startCurrentTrackPlayback = useCallback(
-    async (trackUri: string, startOffsetMs: number) => {
+    async (
+      trackUri: string,
+      startOffsetMs: number,
+      sonosOverride?: LocalSonosSpeaker | null
+    ) => {
       setAudioError(null);
       if (isDemo) {
         startDemoSynthGroove(trackUri.length + gameState.roundNumber);
@@ -135,9 +151,11 @@ export function GameScreen({
         return;
       }
 
+      const targetSonos =
+        sonosOverride !== undefined ? sonosOverride : activeSonosSpeaker;
       setIsAudioLoading(true);
       try {
-        await playTrack(trackUri, activeDeviceId, startOffsetMs);
+        await playTrack(trackUri, activeDeviceId, startOffsetMs, targetSonos);
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -145,16 +163,19 @@ export function GameScreen({
           err instanceof Error
             ? err.message
             : 'Nem sikerült elindítani a Spotify lejátszást.';
+        const isRestrictedOrSonos =
+          msg.includes('403') || msg.toLowerCase().includes('sonos');
         setAudioError(
-          msg.toLowerCase().includes('device') || msg.includes('404')
-            ? 'Nem található aktív Spotify lejátszó eszköz! Nyisd meg a Spotify appot (pl. Sonos), vagy válassz eszközt alább.'
+          !isRestrictedOrSonos &&
+            (msg.toLowerCase().includes('device') || msg.includes('404'))
+            ? 'Nem található aktív Spotify lejátszó eszköz! Nyisd meg a Spotify appot, vagy válassz eszközt alább.'
             : msg
         );
       } finally {
         setIsAudioLoading(false);
       }
     },
-    [isDemo, activeDeviceId, gameState.roundNumber]
+    [isDemo, activeDeviceId, activeSonosSpeaker, gameState.roundNumber]
   );
 
   const stopAudio = useCallback(async () => {
@@ -164,11 +185,11 @@ export function GameScreen({
       return;
     }
     try {
-      await pausePlayback(activeDeviceId);
+      await pausePlayback(activeDeviceId, activeSonosSpeaker);
     } catch {
       // Ignore pause errors if device stopped
     }
-  }, [isDemo, activeDeviceId]);
+  }, [isDemo, activeDeviceId, activeSonosSpeaker]);
 
   const handleDrawAndPlay = async () => {
     impactMedium();
@@ -199,10 +220,10 @@ export function GameScreen({
     setAudioError(null);
     try {
       if (isPlaying) {
-        await pausePlayback(activeDeviceId);
+        await pausePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(false);
       } else {
-        await resumePlayback(activeDeviceId);
+        await resumePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(true);
       }
     } catch {
@@ -225,8 +246,12 @@ export function GameScreen({
   const handleSeekDelta = async (deltaMs: number) => {
     if (isDemo || !gameState.currentTrack) return;
     try {
-      const currentPos = (await getPlaybackPositionMs()) ?? 30000;
-      await seekPlayback(Math.max(0, currentPos + deltaMs), activeDeviceId);
+      const currentPos = (await getPlaybackPositionMs(activeSonosSpeaker)) ?? 30000;
+      await seekPlayback(
+        Math.max(0, currentPos + deltaMs),
+        activeDeviceId,
+        activeSonosSpeaker
+      );
     } catch (err) {
       setAudioError(
         err instanceof Error ? err.message : 'Nem sikerült tekerni a dalt.'
@@ -336,6 +361,9 @@ export function GameScreen({
   };
 
   const handleSelectDevice = (device: SpotifyDevice | null) => {
+    if (activeSonosSpeaker) {
+      pauseSonos(activeSonosSpeaker).catch(() => undefined);
+    }
     if (!device) {
       setDevicePinMode('auto');
       setPreferredDeviceId(undefined);
@@ -349,7 +377,27 @@ export function GameScreen({
     if (gameState.turnPhase === 'listening' && gameState.currentTrack) {
       startCurrentTrackPlayback(
         gameState.currentTrack.uri,
-        gameState.settings.startAtMiddle ? 30000 : 0
+        gameState.settings.startAtMiddle ? 30000 : 0,
+        null
+      );
+    }
+  };
+
+  const handleSelectSonosSpeaker = (speaker: LocalSonosSpeaker) => {
+    if (devicePinMode !== 'sonos-local') {
+      pausePlayback(activeDeviceId).catch(() => undefined);
+    }
+    setDevicePinMode('sonos-local');
+    setSelectedSonosSpeaker(speaker);
+    updateAppPrefs({
+      devicePinMode: 'sonos-local',
+      selectedSonosSpeaker: speaker,
+    });
+    if (gameState.turnPhase === 'listening' && gameState.currentTrack) {
+      startCurrentTrackPlayback(
+        gameState.currentTrack.uri,
+        gameState.settings.startAtMiddle ? 30000 : 0,
+        speaker
       );
     }
   };
@@ -1008,7 +1056,9 @@ export function GameScreen({
         isOpen={showDevicePicker}
         devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
+        selectedSonosSpeaker={selectedSonosSpeaker}
         onSelectDevice={handleSelectDevice}
+        onSelectSonosSpeaker={handleSelectSonosSpeaker}
         onClose={() => setShowDevicePicker(false)}
       />
     </div>

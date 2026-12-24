@@ -38,6 +38,11 @@ import {
   subscribeNativeAuthCallback,
 } from './services/spotifyAuth';
 import {
+  isNativeAndroid,
+  pauseSonos,
+  type LocalSonosSpeaker,
+} from './services/sonosLocal';
+import {
   getPlaybackPositionMs,
   pausePlayback,
   playTrack,
@@ -110,6 +115,7 @@ export function App() {
   const sfxMuted = appPrefs.sfxMuted;
   const preferredDeviceId = appPrefs.preferredDeviceId;
   const devicePinMode = appPrefs.devicePinMode;
+  const selectedSonosSpeaker = appPrefs.selectedSonosSpeaker;
   const [showMpDevicePicker, setShowMpDevicePicker] = useState(false);
 
   // Multiplayer state
@@ -137,8 +143,16 @@ export function App() {
   preferredDeviceRef.current = preferredDeviceId;
   const devicePinModeRef = useRef(devicePinMode);
   devicePinModeRef.current = devicePinMode;
+  const selectedSonosRef = useRef<LocalSonosSpeaker | undefined>(
+    selectedSonosSpeaker
+  );
+  selectedSonosRef.current = selectedSonosSpeaker;
   const getActiveDeviceId = () =>
     devicePinModeRef.current === 'manual' ? preferredDeviceRef.current : undefined;
+  const getActiveSonosSpeaker = () =>
+    devicePinModeRef.current === 'sonos-local' && isNativeAndroid()
+      ? selectedSonosRef.current ?? null
+      : null;
 
   const [mpLobby, setMpLobby] = useState<LobbyState | null>(null);
   const [mpPublicState, setMpPublicState] = useState<PublicGameState | null>(null);
@@ -565,7 +579,12 @@ export function App() {
               mpPlaybackPlayingRef.current = true;
               return;
             }
-            await playTrack(track.uri, getActiveDeviceId(), offsetMs);
+            await playTrack(
+              track.uri,
+              getActiveDeviceId(),
+              offsetMs,
+              getActiveSonosSpeaker()
+            );
             mpPlaybackPlayingRef.current = true;
           },
           togglePlay: async (track) => {
@@ -580,16 +599,20 @@ export function App() {
               return;
             }
             if (mpPlaybackPlayingRef.current) {
-              await pausePlayback(getActiveDeviceId());
+              await pausePlayback(getActiveDeviceId(), getActiveSonosSpeaker());
               mpPlaybackPlayingRef.current = false;
             } else {
               try {
-                await resumePlayback(getActiveDeviceId());
+                await resumePlayback(
+                  getActiveDeviceId(),
+                  getActiveSonosSpeaker()
+                );
               } catch {
                 await playTrack(
                   track.uri,
                   getActiveDeviceId(),
-                  mpSettingsRef.current.startAtMiddle ? 30000 : 0
+                  mpSettingsRef.current.startAtMiddle ? 30000 : 0,
+                  getActiveSonosSpeaker()
                 );
               }
               mpPlaybackPlayingRef.current = true;
@@ -601,24 +624,32 @@ export function App() {
               mpPlaybackPlayingRef.current = true;
               return;
             }
-            await playTrack(track.uri, getActiveDeviceId(), 0);
+            await playTrack(
+              track.uri,
+              getActiveDeviceId(),
+              0,
+              getActiveSonosSpeaker()
+            );
             mpPlaybackPlayingRef.current = true;
           },
           seekDelta: async (deltaMs) => {
             if (mpSettingsRef.current.isDemoMode) return;
-            const pos = (await getPlaybackPositionMs()) ?? 30000;
+            const sonos = getActiveSonosSpeaker();
+            const pos = (await getPlaybackPositionMs(sonos)) ?? 30000;
             await seekPlayback(
               Math.max(0, pos + deltaMs),
-              getActiveDeviceId()
+              getActiveDeviceId(),
+              sonos
             );
           },
           pausePlayback: async () => {
             stopDemoSynthGroove();
             mpPlaybackPlayingRef.current = false;
             if (!mpSettingsRef.current.isDemoMode) {
-              await pausePlayback(getActiveDeviceId()).catch(
-                () => undefined
-              );
+              await pausePlayback(
+                getActiveDeviceId(),
+                getActiveSonosSpeaker()
+              ).catch(() => undefined);
             }
           },
           onYearOverride: (trackId, year) => {
@@ -750,6 +781,10 @@ export function App() {
   };
 
   const handleSelectMpDevice = (device: SpotifyDevice | null) => {
+    const prevSonos = getActiveSonosSpeaker();
+    if (prevSonos) {
+      pauseSonos(prevSonos).catch(() => undefined);
+    }
     if (!device) {
       devicePinModeRef.current = 'auto';
       preferredDeviceRef.current = undefined;
@@ -764,6 +799,27 @@ export function App() {
       updateAppPrefs({ devicePinMode: 'manual', preferredDeviceId: device.id })
     );
     transferPlayback(device.id, false).catch(() => undefined);
+    if (mpPublicState?.turnPhase === 'listening') {
+      hostControllerRef.current?.dispatchLocalAction({
+        type: 'PLAYBACK_CMD',
+        clientId: myClientId,
+        command: 'restart',
+      });
+    }
+  };
+
+  const handleSelectMpSonosSpeaker = (speaker: LocalSonosSpeaker) => {
+    if (devicePinModeRef.current !== 'sonos-local') {
+      pausePlayback(getActiveDeviceId()).catch(() => undefined);
+    }
+    devicePinModeRef.current = 'sonos-local';
+    selectedSonosRef.current = speaker;
+    setAppPrefs(
+      updateAppPrefs({
+        devicePinMode: 'sonos-local',
+        selectedSonosSpeaker: speaker,
+      })
+    );
     if (mpPublicState?.turnPhase === 'listening') {
       hostControllerRef.current?.dispatchLocalAction({
         type: 'PLAYBACK_CMD',
@@ -988,7 +1044,9 @@ export function App() {
         isOpen={showMpDevicePicker}
         devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
+        selectedSonosSpeaker={selectedSonosSpeaker}
         onSelectDevice={handleSelectMpDevice}
+        onSelectSonosSpeaker={handleSelectMpSonosSpeaker}
         onClose={() => setShowMpDevicePicker(false)}
       />
 

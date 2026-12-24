@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import type { GameSettings, SpotifyDevice, Track } from '../types/game';
 import {
+  isNativeAndroid,
+  pauseSonos,
+  type LocalSonosSpeaker,
+} from '../services/sonosLocal';
+import {
   getPlaybackPositionMs,
   pausePlayback,
   playTrack,
@@ -56,8 +61,15 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
   const [preferredDeviceId, setPreferredDeviceId] = useState<string | undefined>(
     () => getAppPrefs().preferredDeviceId
   );
+  const [selectedSonosSpeaker, setSelectedSonosSpeaker] = useState<
+    LocalSonosSpeaker | undefined
+  >(() => getAppPrefs().selectedSonosSpeaker);
   const activeDeviceId =
     devicePinMode === 'manual' ? preferredDeviceId : undefined;
+  const activeSonosSpeaker =
+    devicePinMode === 'sonos-local' && isNativeAndroid()
+      ? selectedSonosSpeaker ?? null
+      : null;
 
   const [timerSetting, setTimerSetting] = useState<0 | 30 | 60>(0);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -69,13 +81,17 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     return () => {
       stopDemoSynthGroove();
       if (!isDemo) {
-        pausePlayback(activeDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId, activeSonosSpeaker).catch(() => undefined);
       }
     };
-  }, [isDemo, activeDeviceId]);
+  }, [isDemo, activeDeviceId, activeSonosSpeaker]);
 
   const startTrack = useCallback(
-    async (track: Track, offsetMs: number) => {
+    async (
+      track: Track,
+      offsetMs: number,
+      sonosOverride?: LocalSonosSpeaker | null
+    ) => {
       setAudioError(null);
       if (timerSetting > 0) {
         setSecondsLeft(timerSetting);
@@ -89,9 +105,11 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         return;
       }
 
+      const targetSonos =
+        sonosOverride !== undefined ? sonosOverride : activeSonosSpeaker;
       setIsLoading(true);
       try {
-        await playTrack(track.uri, activeDeviceId, offsetMs);
+        await playTrack(track.uri, activeDeviceId, offsetMs, targetSonos);
         setIsPlaying(true);
       } catch (err) {
         setIsPlaying(false);
@@ -104,7 +122,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         setIsLoading(false);
       }
     },
-    [isDemo, activeDeviceId, timerSetting]
+    [isDemo, activeDeviceId, activeSonosSpeaker, timerSetting]
   );
 
   useEffect(() => {
@@ -131,10 +149,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
       if (isDemo) {
         stopDemoSynthGroove();
       } else {
-        pausePlayback(activeDeviceId).catch(() => undefined);
+        pausePlayback(activeDeviceId, activeSonosSpeaker).catch(() => undefined);
       }
     }
-  }, [secondsLeft, isPlaying, revealed, isDemo, activeDeviceId]);
+  }, [secondsLeft, isPlaying, revealed, isDemo, activeDeviceId, activeSonosSpeaker]);
 
   const handleTogglePlay = async () => {
     if (!currentTrack) return;
@@ -153,10 +171,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     setIsLoading(true);
     try {
       if (isPlaying) {
-        await pausePlayback(activeDeviceId);
+        await pausePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(false);
       } else {
-        await resumePlayback(activeDeviceId);
+        await resumePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(true);
       }
     } catch {
@@ -187,6 +205,9 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
   };
 
   const handleSelectDevice = (device: SpotifyDevice | null) => {
+    if (activeSonosSpeaker) {
+      pauseSonos(activeSonosSpeaker).catch(() => undefined);
+    }
     if (!device) {
       setDevicePinMode('auto');
       setPreferredDeviceId(undefined);
@@ -198,7 +219,22 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
     updateAppPrefs({ devicePinMode: 'manual', preferredDeviceId: device.id });
     transferPlayback(device.id, false).catch(() => undefined);
     if (currentTrack) {
-      startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
+      startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0, null);
+    }
+  };
+
+  const handleSelectSonosSpeaker = (speaker: LocalSonosSpeaker) => {
+    if (devicePinMode !== 'sonos-local') {
+      pausePlayback(activeDeviceId).catch(() => undefined);
+    }
+    setDevicePinMode('sonos-local');
+    setSelectedSonosSpeaker(speaker);
+    updateAppPrefs({
+      devicePinMode: 'sonos-local',
+      selectedSonosSpeaker: speaker,
+    });
+    if (currentTrack) {
+      startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0, speaker);
     }
   };
 
@@ -210,7 +246,10 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
           type="button"
           onClick={() => {
             stopDemoSynthGroove();
-            if (!isDemo) pausePlayback(activeDeviceId).catch(() => undefined);
+            if (!isDemo)
+              pausePlayback(activeDeviceId, activeSonosSpeaker).catch(
+                () => undefined
+              );
             onExit();
           }}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/5 text-white/80"
@@ -275,8 +314,12 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
           onRestart={() => currentTrack && startTrack(currentTrack, 0)}
           onSeekDelta={async (delta) => {
             if (isDemo) return;
-            const pos = (await getPlaybackPositionMs()) ?? 30000;
-            await seekPlayback(Math.max(0, pos + delta), activeDeviceId);
+            const pos = (await getPlaybackPositionMs(activeSonosSpeaker)) ?? 30000;
+            await seekPlayback(
+              Math.max(0, pos + delta),
+              activeDeviceId,
+              activeSonosSpeaker
+            );
           }}
           onOpenDevicePicker={!isDemo ? () => setShowDevicePicker(true) : undefined}
         />
@@ -353,7 +396,9 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         isOpen={showDevicePicker}
         devicePinMode={devicePinMode}
         selectedDeviceId={preferredDeviceId}
+        selectedSonosSpeaker={selectedSonosSpeaker}
         onSelectDevice={handleSelectDevice}
+        onSelectSonosSpeaker={handleSelectSonosSpeaker}
         onClose={() => setShowDevicePicker(false)}
       />
     </div>
