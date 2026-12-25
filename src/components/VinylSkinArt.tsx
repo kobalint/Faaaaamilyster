@@ -245,7 +245,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dos2':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Divinity OS2 lemez">
+        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Divinity: Original Sin 2 lemez">
           <circle cx="40" cy="40" r="38" fill="#152A36" stroke="#38BDF8" strokeWidth="3" />
           <polygon points="18,52 22,28 33,40 40,20 47,40 58,28 62,52" fill="#FACC15" stroke="#92400E" strokeWidth="2" />
           <rect x="20" y="52" width="40" height="8" rx="3" fill="#38BDF8" />

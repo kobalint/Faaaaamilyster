@@ -255,10 +255,10 @@ export function SettingsModal({
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-black text-white">
+                    <p className="break-words text-xs font-black leading-tight text-white">
                       {meta.name}
                     </p>
-                    <p className="truncate text-[10px] font-semibold text-white/55">
+                    <p className="mt-0.5 truncate text-[10px] font-semibold text-white/55">
                       {meta.defaultStealText}
                     </p>
                     {isCurrentlyShown && isGuestInRoom && !isSelected && (

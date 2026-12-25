@@ -522,7 +522,7 @@ export const THEMES: Record<AppThemeId, ThemeMeta> = {
   dos2: makeTheme({
     id: 'dos2',
     category: 'games',
-    name: 'Divinity: OS2',
+    name: 'Divinity: Original Sin 2',
     emoji: '👑',
     description: 'Forrás-energia, arany rúnák & Rivellon',
     defaultStealText: 'FORRÁS ELRABLÁSA!',
