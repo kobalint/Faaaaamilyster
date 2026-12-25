@@ -578,7 +578,15 @@ describe('Active turn visual alert rendering', () => {
     expect(timelineHtml).toContain('w-28 min-w-[7rem] shrink-0');
     expect(timelineHtml).toContain('break-words');
 
-    for (const themeId of ['neon', 'santa'] as const) {
+    for (const themeId of [
+      'neon',
+      'santa',
+      'tomb-raider',
+      'witcher3',
+      'bg3',
+      'dos2',
+      'star-wars',
+    ] as const) {
       const vinylHtml = renderToStaticMarkup(
         <VinylPlayer
           isPlaying={true}
@@ -596,12 +604,7 @@ describe('Active turn visual alert rendering', () => {
       expect(vinylHtml).toContain(`vinyl/${themeId}.webp`);
     }
 
-    for (const themeId of [
-      'grinch',
-      'mcu-spiderman',
-      'dc-batman',
-      'witcher3',
-    ] as const) {
+    for (const themeId of ['grinch', 'mcu-spiderman', 'dc-batman'] as const) {
       const vinylHtml = renderToStaticMarkup(
         <VinylPlayer
           isPlaying={true}

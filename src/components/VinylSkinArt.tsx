@@ -13,6 +13,22 @@ export const VINYL_WEBP_THEME_IDS: ReadonlySet<AppThemeId> = new Set<AppThemeId>
   'halloween',
   'easter',
   'zombie',
+  'star-wars',
+  'dune',
+  'hunger-games',
+  'barbie',
+  'die-hard',
+  'james-bond',
+  'tomb-raider',
+  'warcraft',
+  'dnd',
+  'magus',
+  'bg3',
+  'dos2',
+  'gta6',
+  'gw2',
+  'cyberpunk',
+  'witcher3',
 ]);
 
 export function hasVinylWebpArt(themeId: AppThemeId): boolean {
