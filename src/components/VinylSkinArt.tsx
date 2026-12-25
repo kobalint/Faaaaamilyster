@@ -1,21 +1,76 @@
+import { useEffect, useState } from 'react';
 import type { AppThemeId } from '../types/game';
 import { getThemeMeta } from '../theme/themes';
 
+/**
+ * Themes that currently have high-detail 512x512 WebP picture-disc illustrations
+ * under `public/vinyl/<themeId>.webp`. Remaining themes fall back cleanly to
+ * their crisp scalable inline SVG without triggering 404 requests.
+ */
+export const VINYL_WEBP_THEME_IDS: ReadonlySet<AppThemeId> = new Set<AppThemeId>([
+  'neon',
+  'santa',
+  'halloween',
+  'easter',
+  'zombie',
+]);
+
+export function hasVinylWebpArt(themeId: AppThemeId): boolean {
+  return VINYL_WEBP_THEME_IDS.has(themeId);
+}
+
+export function getVinylArtSrc(themeId: AppThemeId): string {
+  return `${import.meta.env.BASE_URL}vinyl/${themeId}.webp`;
+}
+
 interface VinylSkinArtProps {
   themeId: AppThemeId;
+  className?: string;
+  loading?: 'eager' | 'lazy';
 }
 
 /**
- * Crisp inline SVG artwork spinning at the center of the vinyl record
- * for every supported theme (works 100% offline in both PWA and Android APK).
+ * High-detail picture-disc artwork spinning on the vinyl record (with scalable
+ * inline SVG fallback for themes still awaiting illustrated WebP art or offline
+ * edge cases).
  */
-export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
+export function VinylSkinArt({
+  themeId,
+  className,
+  loading = 'eager',
+}: VinylSkinArtProps) {
+  const theme = getThemeMeta(themeId);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [theme.id]);
+
+  if (hasVinylWebpArt(theme.id) && !imgError) {
+    return (
+      <img
+        key={theme.id}
+        src={getVinylArtSrc(theme.id)}
+        alt={`${theme.name} lemez`}
+        loading={loading}
+        decoding="async"
+        draggable={false}
+        onError={() => setImgError(true)}
+        className={`h-full w-full select-none rounded-full object-cover ${className ?? ''}`}
+      />
+    );
+  }
+
+  return <FallbackVinylSvg themeId={theme.id} />;
+}
+
+function FallbackVinylSvg({ themeId }: { themeId: AppThemeId }) {
   const theme = getThemeMeta(themeId);
 
   switch (theme.id) {
     case 'grinch':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Grinch lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Grinch lemez">
           <circle cx="40" cy="40" r="38" fill="#14532D" stroke="#76FF03" strokeWidth="3" />
           {/* Grinch fluffy face */}
           <path d="M18 46 Q18 22 40 20 Q62 22 62 46 Q60 66 40 66 Q20 66 18 46Z" fill="#76FF03" />
@@ -37,7 +92,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'santa':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Télapó lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Télapó lemez">
           <circle cx="40" cy="40" r="38" fill="#7F1D1D" stroke="#FACC15" strokeWidth="3" />
           {/* Beard */}
           <path d="M18 42 Q18 68 40 69 Q62 68 62 42Z" fill="#F8FAFC" />
@@ -57,7 +112,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'halloween':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Halloween lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Halloween lemez">
           <circle cx="40" cy="40" r="38" fill="#261036" stroke="#FF7518" strokeWidth="3" />
           <rect x="37" y="12" width="6" height="10" rx="2" fill="#22C55E" />
           <ellipse cx="40" cy="44" rx="24" ry="20" fill="#FF7518" />
@@ -71,7 +126,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'easter':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Húsvét lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Húsvét lemez">
           <circle cx="40" cy="40" r="38" fill="#1B3A3D" stroke="#F472B6" strokeWidth="3" />
           <ellipse cx="30" cy="24" rx="6" ry="15" transform="rotate(-10 30 24)" fill="#F8FAFC" />
           <ellipse cx="30" cy="24" rx="3" ry="10" transform="rotate(-10 30 24)" fill="#F472B6" />
@@ -87,7 +142,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'zombie':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Zombi lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Zombi lemez">
           <circle cx="40" cy="40" r="38" fill="#1D2B1B" stroke="#84CC16" strokeWidth="3" />
           <circle cx="40" cy="42" r="22" fill="#65A30D" />
           <circle cx="31" cy="38" r="6" fill="#FEF08A" stroke="#14532D" strokeWidth="2" />
@@ -102,7 +157,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'harry-potter':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Harry Potter lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Harry Potter lemez">
           <circle cx="40" cy="40" r="38" fill="#450A0A" stroke="#F59E0B" strokeWidth="3" />
           <polygon points="43,14 34,30 41,30 37,42 48,26 41,26" fill="#FACC15" />
           <circle cx="28" cy="48" r="10" fill="none" stroke="#FDE68A" strokeWidth="3.5" />
@@ -115,7 +170,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'lotr':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Gyűrűk Ura lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Gyűrűk Ura lemez">
           <circle cx="40" cy="40" r="38" fill="#1C0E05" stroke="#F59E0B" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#F59E0B" strokeWidth="10" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#FEF08A" strokeWidth="2" strokeDasharray="5 4" />
@@ -126,7 +181,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'hobbit':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Hobbit lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Hobbit lemez">
           <circle cx="40" cy="40" r="38" fill="#19351E" stroke="#F59E0B" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="#15803D" stroke="#92400E" strokeWidth="5" />
           <line x1="26" y1="24" x2="26" y2="56" stroke="#14532D" strokeWidth="2" />
@@ -138,7 +193,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'star-wars':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Star Wars lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Star Wars lemez">
           <circle cx="40" cy="40" r="38" fill="#090D16" stroke="#38BDF8" strokeWidth="3" />
           <circle cx="40" cy="40" r="26" fill="#64748B" />
           <line x1="14" y1="40" x2="66" y2="40" stroke="#0F172A" strokeWidth="3" />
@@ -150,7 +205,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dune':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Dűne lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Dűne lemez">
           <circle cx="40" cy="40" r="38" fill="#38220D" stroke="#F59E0B" strokeWidth="3" />
           <circle cx="40" cy="28" r="14" fill="#FDE047" />
           <path d="M4 52 Q24 36 44 50 Q62 40 76 52 L76 76 L4 76Z" fill="#D97706" />
@@ -161,7 +216,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'hunger-games':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Éhezők Viadala lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Éhezők Viadala lemez">
           <circle cx="40" cy="40" r="38" fill="#2E160D" stroke="#FACC15" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#FACC15" strokeWidth="4" />
           <path d="M24 52 Q36 28 56 26 Q48 40 54 48 Q40 44 30 56Z" fill="#F97316" />
@@ -171,7 +226,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'barbie':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Barbie lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Barbie lemez">
           <circle cx="40" cy="40" r="38" fill="#EC4899" stroke="#FBCFE8" strokeWidth="3" />
           <path d="M40 60 C16 44 16 24 29 24 C35 24 39 28 40 31 C41 28 45 24 51 24 C64 24 64 44 40 60Z" fill="#FFF" />
           <text x="40" y="47" textAnchor="middle" fill="#DB2777" fontSize="22" fontWeight="900" fontStyle="italic">B</text>
@@ -180,7 +235,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'die-hard':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Die Hard lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Die Hard lemez">
           <circle cx="40" cy="40" r="38" fill="#1F2937" stroke="#F97316" strokeWidth="3" />
           <rect x="28" y="18" width="24" height="46" rx="2" fill="#475569" stroke="#94A3B8" strokeWidth="2" />
           <circle cx="40" cy="36" r="13" fill="#F97316" />
@@ -191,7 +246,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'james-bond':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="James Bond lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="James Bond lemez">
           <circle cx="40" cy="40" r="38" fill="#09090B" stroke="#EAB308" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="#F8FAFC" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#18181B" strokeWidth="6" strokeDasharray="10 6" />
@@ -201,7 +256,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'tomb-raider':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Tomb Raider lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Tomb Raider lemez">
           <circle cx="40" cy="40" r="38" fill="#1B2D2B" stroke="#14B8A6" strokeWidth="3" />
           <polygon points="40,14 62,56 18,56" fill="none" stroke="#F59E0B" strokeWidth="4" />
           <polygon points="40,26 52,50 28,50" fill="#14B8A6" />
@@ -211,7 +266,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'warcraft':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Warcraft lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Warcraft lemez">
           <circle cx="40" cy="40" r="38" fill="#1E293B" stroke="#F59E0B" strokeWidth="3" />
           <path d="M40 16 L60 28 L56 54 L40 66 L24 54 L20 28Z" fill="#DC2626" stroke="#F59E0B" strokeWidth="3" />
           <text x="40" y="48" textAnchor="middle" fill="#FEF08A" fontSize="22" fontWeight="900">W</text>
@@ -224,7 +279,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
       const fill = theme.id === 'bg3' ? '#9333EA' : '#DC2626';
       const stroke = theme.id === 'bg3' ? '#FACC15' : '#FDE68A';
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label={`${theme.name} lemez`}>
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label={`${theme.name} lemez`}>
           <circle cx="40" cy="40" r="38" fill={bg} stroke={stroke} strokeWidth="3" />
           <polygon points="40,12 64,26 64,54 40,68 16,54 16,26" fill={fill} stroke={stroke} strokeWidth="2.5" />
           <polygon points="40,12 56,50 24,50" fill="none" stroke={stroke} strokeWidth="1.6" opacity="0.7" />
@@ -235,7 +290,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'magus':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="MAGUS lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="MAGUS lemez">
           <circle cx="40" cy="40" r="38" fill="#2E1C11" stroke="#D97706" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#FDE68A" strokeWidth="2.5" />
           <polygon points="40,15 47,34 65,34 50,46 56,64 40,52 24,64 30,46 15,34 33,34" fill="none" stroke="#D97706" strokeWidth="2.8" />
@@ -245,7 +300,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dos2':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Divinity: Original Sin 2 lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Divinity: Original Sin 2 lemez">
           <circle cx="40" cy="40" r="38" fill="#152A36" stroke="#38BDF8" strokeWidth="3" />
           <polygon points="18,52 22,28 33,40 40,20 47,40 58,28 62,52" fill="#FACC15" stroke="#92400E" strokeWidth="2" />
           <rect x="20" y="52" width="40" height="8" rx="3" fill="#38BDF8" />
@@ -254,7 +309,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'gta6':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="GTA VI lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="GTA VI lemez">
           <circle cx="40" cy="40" r="38" fill="#2D0C38" stroke="#FF4FD8" strokeWidth="3" />
           <circle cx="40" cy="36" r="20" fill="#FF9E2C" />
           <line x1="20" y1="38" x2="60" y2="38" stroke="#2D0C38" strokeWidth="3" />
@@ -265,7 +320,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'gw2':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Guild Wars 2 lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Guild Wars 2 lemez">
           <circle cx="40" cy="40" r="38" fill="#F8FAFC" stroke="#DC2626" strokeWidth="3" />
           <path d="M22 26 Q42 12 58 28 Q48 36 36 36 Q52 44 58 58 Q36 66 22 52 Q36 48 44 42 Q26 38 22 26Z" fill="#DC2626" />
           <text x="40" y="48" textAnchor="middle" fill="#FFFFFF" fontSize="16" fontWeight="900">2</text>
@@ -274,7 +329,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'cyberpunk':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Cyberpunk 2077 lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Cyberpunk 2077 lemez">
           <circle cx="40" cy="40" r="38" fill="#FCEE09" stroke="#00F0FF" strokeWidth="3" />
           <polygon points="22,26 58,26 54,56 40,64 26,56" fill="#0F172A" />
           <rect x="26" y="34" width="28" height="7" fill="#00F0FF" />
@@ -284,7 +339,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'witcher3':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Witcher 3 lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Witcher 3 lemez">
           <circle cx="40" cy="40" r="38" fill="#1E232B" stroke="#EAB308" strokeWidth="3" />
           <polygon points="20,18 32,30 48,30 60,18 58,48 40,64 22,48" fill="#64748B" stroke="#E2E8F0" strokeWidth="2" />
           <polygon points="28,40 36,42 30,46" fill="#EF4444" />
@@ -296,7 +351,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
     // === Marvel Folder ===
     case 'mcu':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Bosszúállók lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Bosszúállók lemez">
           <circle cx="40" cy="40" r="38" fill="#1E1B4B" stroke="#EF4444" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#3B82F6" strokeWidth="4" />
           <path d="M40 16 L24 62 H33 L40 40 L47 62 H56 Z" fill="#FACC15" />
@@ -306,7 +361,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-ironman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Vasember lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Vasember lemez">
           <circle cx="40" cy="40" r="38" fill="#991B1B" stroke="#FACC15" strokeWidth="3" />
           <path d="M22 24 L40 16 L58 24 L54 58 L40 66 L26 58Z" fill="#FACC15" stroke="#7F1D1D" strokeWidth="2" />
           <path d="M22 28 L34 32 L32 46 L24 44Z M58 28 L46 32 L48 46 L56 44Z" fill="#991B1B" />
@@ -318,7 +373,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-spiderman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Pókember lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Pókember lemez">
           <circle cx="40" cy="40" r="38" fill="#DC2626" stroke="#3B82F6" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="none" stroke="#111827" strokeWidth="1.5" opacity="0.55" />
           <line x1="40" y1="6" x2="40" y2="74" stroke="#111827" strokeWidth="1.5" opacity="0.55" />
@@ -332,7 +387,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-thor':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Thor lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Thor lemez">
           <circle cx="40" cy="40" r="38" fill="#122640" stroke="#38BDF8" strokeWidth="3" />
           <rect x="20" y="18" width="40" height="24" rx="4" fill="#94A3B8" stroke="#E2E8F0" strokeWidth="2" />
           <rect x="36" y="42" width="8" height="24" rx="2" fill="#78350F" />
@@ -342,7 +397,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-captain':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Amerika Kapitány lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Amerika Kapitány lemez">
           <circle cx="40" cy="40" r="38" fill="#DC2626" />
           <circle cx="40" cy="40" r="30" fill="#F8FAFC" />
           <circle cx="40" cy="40" r="22" fill="#DC2626" />
@@ -353,7 +408,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-deadpool':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Deadpool lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Deadpool lemez">
           <circle cx="40" cy="40" r="38" fill="#DC2626" stroke="#111827" strokeWidth="3" />
           <ellipse cx="26" cy="40" rx="11" ry="20" fill="#111827" />
           <ellipse cx="54" cy="40" rx="11" ry="20" fill="#111827" />
@@ -364,7 +419,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'mcu-hulk':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Hulk lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Hulk lemez">
           <circle cx="40" cy="40" r="38" fill="#16A34A" stroke="#A855F7" strokeWidth="3" />
           <path d="M18 28 Q26 12 40 16 Q54 12 62 28 L56 26 L48 22 L40 27 L32 22 L24 26Z" fill="#111827" />
           <path d="M24 38 L37 43 M56 38 L43 43" stroke="#14532D" strokeWidth="4" strokeLinecap="round" />
@@ -380,7 +435,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
     // === DC Folder ===
     case 'dc':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="DC Igazság Ligája lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="DC Igazság Ligája lemez">
           <circle cx="40" cy="40" r="38" fill="#0F172A" stroke="#38BDF8" strokeWidth="3" />
           <circle cx="40" cy="40" r="28" fill="none" stroke="#FACC15" strokeWidth="3" />
           <text x="40" y="49" textAnchor="middle" fill="#38BDF8" fontSize="24" fontWeight="900">DC</text>
@@ -389,7 +444,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-batman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Batman lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Batman lemez">
           <circle cx="40" cy="40" r="38" fill="#09090B" stroke="#FACC15" strokeWidth="3" />
           <ellipse cx="40" cy="40" rx="28" ry="18" fill="#FACC15" />
           <path d="M16 40 Q24 28 32 34 L36 28 L40 34 L44 28 L48 34 Q56 28 64 40 Q52 40 48 48 Q44 43 40 50 Q36 43 32 48 Q28 40 16 40Z" fill="#09090B" />
@@ -398,7 +453,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-superman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Superman lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Superman lemez">
           <circle cx="40" cy="40" r="38" fill="#1D4ED8" stroke="#EF4444" strokeWidth="3" />
           <polygon points="24,22 56,22 64,36 40,62 16,36" fill="#FACC15" stroke="#DC2626" strokeWidth="4" />
           <text x="40" y="47" textAnchor="middle" fill="#DC2626" fontSize="24" fontWeight="900">S</text>
@@ -407,7 +462,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-wonderwoman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Wonder Woman lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Wonder Woman lemez">
           <circle cx="40" cy="40" r="38" fill="#991B1B" stroke="#FACC15" strokeWidth="3" />
           <path d="M16 28 L28 52 L40 32 L52 52 L64 28" fill="none" stroke="#FACC15" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
           <polygon points="40,14 43,21 50,21 44,25 46,32 40,28 34,32 36,25 30,21 37,21" fill="#FEF08A" />
@@ -416,7 +471,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-flash':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Flash lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Flash lemez">
           <circle cx="40" cy="40" r="38" fill="#DC2626" stroke="#FACC15" strokeWidth="3" />
           <circle cx="40" cy="40" r="24" fill="#FFFFFF" />
           <polygon points="46,12 26,42 39,42 32,68 56,36 42,36" fill="#FACC15" stroke="#B45309" strokeWidth="1.5" />
@@ -425,7 +480,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-joker':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Joker lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Joker lemez">
           <circle cx="40" cy="40" r="38" fill="#3B0764" stroke="#4ADE80" strokeWidth="3" />
           <path d="M18 32 Q22 12 40 16 Q58 12 62 32Z" fill="#22C55E" />
           <ellipse cx="40" cy="45" rx="18" ry="19" fill="#F8FAFC" />
@@ -437,7 +492,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
 
     case 'dc-aquaman':
       return (
-        <svg viewBox="0 0 80 80" className="h-20 w-20" aria-label="Aquaman lemez">
+        <svg viewBox="0 0 80 80" className="h-full w-full" aria-label="Aquaman lemez">
           <circle cx="40" cy="40" r="38" fill="#0F766E" stroke="#FACC15" strokeWidth="3" />
           <path d="M40 14 L40 66 M26 22 Q26 40 40 40 Q54 40 54 22" fill="none" stroke="#FACC15" strokeWidth="5" strokeLinecap="round" />
           <polygon points="40,10 34,22 46,22" fill="#FACC15" />
@@ -447,7 +502,7 @@ export function VinylSkinArt({ themeId }: VinylSkinArtProps) {
     default:
       return (
         <div
-          className="flex h-16 w-16 flex-col items-center justify-center rounded-full shadow-inner"
+          className="flex h-full w-full flex-col items-center justify-center rounded-full shadow-inner"
           style={{ background: theme.vinyl.labelBg }}
         >
           <span className="text-xl font-black tracking-tight text-white">?</span>

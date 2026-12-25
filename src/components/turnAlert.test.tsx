@@ -578,9 +578,26 @@ describe('Active turn visual alert rendering', () => {
     expect(timelineHtml).toContain('w-28 min-w-[7rem] shrink-0');
     expect(timelineHtml).toContain('break-words');
 
+    for (const themeId of ['neon', 'santa'] as const) {
+      const vinylHtml = renderToStaticMarkup(
+        <VinylPlayer
+          isPlaying={true}
+          isLoading={false}
+          isDemoMode={false}
+          themeId={themeId}
+          errorMessage={null}
+          onTogglePlay={() => undefined}
+          onRestart={() => undefined}
+          onSeekDelta={() => undefined}
+        />
+      );
+      expect(vinylHtml).toContain(`data-vinyl-theme="${themeId}"`);
+      expect(vinylHtml).toContain('<img');
+      expect(vinylHtml).toContain(`vinyl/${themeId}.webp`);
+    }
+
     for (const themeId of [
       'grinch',
-      'santa',
       'mcu-spiderman',
       'dc-batman',
       'witcher3',

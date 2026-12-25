@@ -28,6 +28,7 @@ import {
   type ThemeCategoryId,
 } from '../theme/themes';
 import { ConnectionModePicker } from './ConnectionModePicker';
+import { VinylSkinArt } from './VinylSkinArt';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -239,10 +240,18 @@ export function SettingsModal({
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg shadow-md"
-                      style={{ background: meta.vinyl.labelBg }}
+                      className="relative h-11 w-11 shrink-0 rounded-full border-2 p-0.5 shadow-md"
+                      style={{
+                        borderColor: meta.vinyl.rimColor,
+                        background: meta.vinyl.discBg,
+                      }}
                     >
-                      {meta.emoji}
+                      <div className="h-full w-full overflow-hidden rounded-full">
+                        <VinylSkinArt themeId={meta.id} loading="lazy" />
+                      </div>
+                      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-[#18112C] text-[10px] shadow">
+                        {meta.emoji}
+                      </span>
                     </div>
                     <div
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${

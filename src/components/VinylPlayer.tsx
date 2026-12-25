@@ -31,42 +31,50 @@ export function VinylPlayer({
 
   return (
     <div className="flex flex-col items-center gap-4 rounded-3xl border border-white/10 bg-[#1A1230]/90 p-5 shadow-2xl backdrop-blur-md">
-      {/* Spinning Vinyl Disc - 100% spoiler-free, themed center skin */}
+      {/* Spinning Vinyl Picture Disc - 100% spoiler-free, themed full-disc skin */}
       <div className="relative flex items-center justify-center py-1">
-        <div
-          data-vinyl-theme={theme.id}
-          className={`relative flex h-40 w-40 items-center justify-center rounded-full border-4 ${
-            isPlaying ? 'animate-vinyl-spin' : 'animate-vinyl-paused'
-          }`}
-          style={{
-            borderColor: vinyl.rimColor,
-            background: vinyl.discBg,
-            boxShadow: `0 0 36px ${vinyl.glowColor}`,
-          }}
-        >
-          {/* Grooves */}
+        <div className="relative h-44 w-44 sm:h-48 sm:w-48">
           <div
-            className="absolute inset-3 rounded-full border"
-            style={{ borderColor: vinyl.grooveColor }}
-          />
-          <div
-            className="absolute inset-6 rounded-full border"
-            style={{ borderColor: vinyl.grooveColor }}
-          />
-          <div
-            className="absolute inset-9 rounded-full border"
-            style={{ borderColor: vinyl.grooveColor }}
-          />
+            data-vinyl-theme={theme.id}
+            className={`relative flex h-full w-full items-center justify-center rounded-full border-4 ${
+              isPlaying ? 'animate-vinyl-spin' : 'animate-vinyl-paused'
+            }`}
+            style={{
+              borderColor: vinyl.rimColor,
+              background: vinyl.discBg,
+              boxShadow: `0 0 38px ${vinyl.glowColor}`,
+            }}
+          >
+            {/* Full-disc themed artwork */}
+            <div className="relative z-10 h-[92%] w-[92%] overflow-hidden rounded-full shadow-inner">
+              <VinylSkinArt themeId={theme.id} loading="eager" />
+            </div>
 
-          {/* Themed center skin */}
-          <div className="relative z-10 flex items-center justify-center overflow-hidden rounded-full shadow-inner">
-            <VinylSkinArt themeId={theme.id} />
+            {/* Subtle translucent vinyl micro-grooves */}
+            <div
+              className="pointer-events-none absolute inset-0 z-20 rounded-full"
+              style={{
+                background:
+                  'repeating-radial-gradient(circle at center, transparent 0px, transparent 5px, rgba(255,255,255,0.065) 5.5px, transparent 6px)',
+              }}
+            />
+
+            {/* Compact spindle hole */}
+            <div className="pointer-events-none absolute z-30 h-2.5 w-2.5 rounded-full bg-[#0E0A1A]/85 shadow ring-1 ring-white/75" />
           </div>
-          <div className="absolute z-20 h-3 w-3 rounded-full bg-[#0E0A1A] ring-2 ring-white/80" />
+
+          {/* Stationary glossy specular vinyl sheen */}
+          <div
+            className="pointer-events-none absolute inset-0 z-20 rounded-full"
+            style={{
+              background:
+                'conic-gradient(from 40deg, rgba(255,255,255,0.16) 0deg, transparent 55deg, transparent 175deg, rgba(255,255,255,0.12) 225deg, transparent 285deg, rgba(255,255,255,0.16) 360deg)',
+            }}
+          />
         </div>
 
         {/* Animated Equalizer badge */}
-        <div className="absolute -bottom-2 z-20 flex items-end gap-1 rounded-full border border-white/15 bg-[#0E0A1A]/95 px-3 py-1.5 shadow-lg">
+        <div className="absolute -bottom-2 z-40 flex items-end gap-1 rounded-full border border-white/15 bg-[#0E0A1A]/95 px-3 py-1.5 shadow-lg">
           <span
             className={`h-3.5 w-1 origin-bottom rounded-full ${
               isPlaying ? 'animate-eq-1' : 'scale-y-25 opacity-40'
