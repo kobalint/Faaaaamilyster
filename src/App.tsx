@@ -49,6 +49,7 @@ import {
   type LocalSonosSpeaker,
 } from './services/sonosLocal';
 import {
+  activateThisPhonePlayback,
   getPlaybackPositionMs,
   pausePlayback,
   playTrack,
@@ -123,6 +124,8 @@ export function App() {
   const devicePinMode = appPrefs.devicePinMode;
   const selectedSonosSpeaker = appPrefs.selectedSonosSpeaker;
   const [showMpDevicePicker, setShowMpDevicePicker] = useState(false);
+  const [phoneActivating, setPhoneActivating] = useState(false);
+  const pendingPhoneWakeRef = useRef(false);
 
   // Multiplayer state
   const [myClientId] = useState(() => getOrCreateClientId());
@@ -157,7 +160,10 @@ export function App() {
   );
   selectedSonosRef.current = selectedSonosSpeaker;
   const getActiveDeviceId = () =>
-    devicePinModeRef.current === 'manual' ? preferredDeviceRef.current : undefined;
+    devicePinModeRef.current === 'manual' || devicePinModeRef.current === 'phone'
+      ? preferredDeviceRef.current
+      : undefined;
+  const isPhoneModeActive = () => devicePinModeRef.current === 'phone';
   const getActiveSonosSpeaker = () =>
     devicePinModeRef.current === 'sonos-local' && isNativeAndroid()
       ? selectedSonosRef.current ?? null
@@ -601,7 +607,8 @@ export function App() {
               track.uri,
               getActiveDeviceId(),
               offsetMs,
-              getActiveSonosSpeaker()
+              getActiveSonosSpeaker(),
+              isPhoneModeActive()
             );
             mpLoadedTrackUriRef.current = track.uri;
             mpPlaybackPlayingRef.current = true;
@@ -625,14 +632,16 @@ export function App() {
               try {
                 await resumePlayback(
                   getActiveDeviceId(),
-                  getActiveSonosSpeaker()
+                  getActiveSonosSpeaker(),
+                  isPhoneModeActive()
                 );
               } catch {
                 await playTrack(
                   track.uri,
                   getActiveDeviceId(),
                   mpSettingsRef.current.startAtMiddle ? 30000 : 0,
-                  getActiveSonosSpeaker()
+                  getActiveSonosSpeaker(),
+                  isPhoneModeActive()
                 );
               }
               mpLoadedTrackUriRef.current = track.uri;
@@ -643,7 +652,8 @@ export function App() {
                 track.uri,
                 getActiveDeviceId(),
                 mpSettingsRef.current.startAtMiddle ? 30000 : 0,
-                getActiveSonosSpeaker()
+                getActiveSonosSpeaker(),
+                isPhoneModeActive()
               );
               mpLoadedTrackUriRef.current = track.uri;
               mpPlaybackPlayingRef.current = true;
@@ -661,7 +671,8 @@ export function App() {
               track.uri,
               getActiveDeviceId(),
               0,
-              getActiveSonosSpeaker()
+              getActiveSonosSpeaker(),
+              isPhoneModeActive()
             );
             mpLoadedTrackUriRef.current = track.uri;
             mpPlaybackPlayingRef.current = true;
@@ -861,6 +872,111 @@ export function App() {
       });
     }
   };
+
+  const handleSelectMpPhoneMode = useCallback(
+    (device?: SpotifyDevice) => {
+      const prevSonos = getActiveSonosSpeaker();
+      if (prevSonos) {
+        pauseSonos(prevSonos).catch(() => undefined);
+      }
+      devicePinModeRef.current = 'phone';
+      if (device?.id) {
+        preferredDeviceRef.current = device.id;
+        pendingPhoneWakeRef.current = false;
+        setAppPrefs(
+          updateAppPrefs({ devicePinMode: 'phone', preferredDeviceId: device.id })
+        );
+        if (mpPublicState?.turnPhase === 'listening') {
+          hostControllerRef.current?.dispatchLocalAction({
+            type: 'PLAYBACK_CMD',
+            clientId: myClientId,
+            command: 'restart',
+          });
+        }
+      } else {
+        pendingPhoneWakeRef.current = true;
+        setAppPrefs(updateAppPrefs({ devicePinMode: 'phone' }));
+      }
+    },
+    [mpPublicState?.turnPhase, myClientId]
+  );
+
+  const handleActivateMpPhonePlayback = useCallback(async () => {
+    setPhoneActivating(true);
+    try {
+      const prevSonos = getActiveSonosSpeaker();
+      if (prevSonos) {
+        pauseSonos(prevSonos).catch(() => undefined);
+      }
+      const res = await activateThisPhonePlayback({
+        preferredDeviceId: preferredDeviceRef.current,
+        allowColdLaunch: true,
+      });
+      if (res.status === 'ready') {
+        handleSelectMpPhoneMode(res.device);
+        showTimedToast(`📱 Saját telefon csatlakoztatva (${res.device.name})!`);
+      } else if (res.status === 'launched') {
+        handleSelectMpPhoneMode(undefined);
+        showTimedToast(
+          '📱 Spotify megnyitva az ébresztéshez — visszalépéskor automatikusan elindul!'
+        );
+      } else {
+        showTimedToast(res.reason);
+      }
+    } catch (err) {
+      showTimedToast(
+        err instanceof Error
+          ? err.message
+          : 'Nem sikerült felébreszteni a telefonod Spotify-ját.'
+      );
+    } finally {
+      setPhoneActivating(false);
+    }
+  }, [handleSelectMpPhoneMode, showTimedToast]);
+
+  useEffect(() => {
+    const completePendingWake = async () => {
+      if (!pendingPhoneWakeRef.current) return;
+      pendingPhoneWakeRef.current = false;
+      const res = await activateThisPhonePlayback({
+        preferredDeviceId: preferredDeviceRef.current,
+        allowColdLaunch: false,
+      });
+      if (res.status === 'ready') {
+        handleSelectMpPhoneMode(res.device);
+        showTimedToast(`📱 Saját telefon aktív (${res.device.name})!`);
+      }
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        completePendingWake().catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let removed = false;
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          completePendingWake().catch(() => undefined);
+        }
+      }).then((listener) => {
+        if (removed) {
+          listener.remove().catch(() => undefined);
+        } else {
+          capHandle = listener;
+        }
+      });
+    }
+
+    return () => {
+      removed = true;
+      document.removeEventListener('visibilitychange', onVis);
+      capHandle?.remove().catch(() => undefined);
+    };
+  }, [handleSelectMpPhoneMode, showTimedToast]);
 
   const handleSelectMpSonosSpeaker = (speaker: LocalSonosSpeaker) => {
     if (devicePinModeRef.current !== 'sonos-local') {
@@ -1067,6 +1183,11 @@ export function App() {
           onOpenDevicePicker={
             view.role === 'host' ? () => setShowMpDevicePicker(true) : undefined
           }
+          isPhoneMode={devicePinMode === 'phone'}
+          phoneActivating={phoneActivating}
+          onActivatePhonePlayback={
+            view.role === 'host' ? handleActivateMpPhonePlayback : undefined
+          }
           onOpenSettings={() => setShowSettingsModal(true)}
           onReconnect={
             view.role === 'guest'
@@ -1102,6 +1223,7 @@ export function App() {
         selectedDeviceId={preferredDeviceId}
         selectedSonosSpeaker={selectedSonosSpeaker}
         onSelectDevice={handleSelectMpDevice}
+        onSelectPhoneMode={handleSelectMpPhoneMode}
         onSelectSonosSpeaker={handleSelectMpSonosSpeaker}
         onClose={() => setShowMpDevicePicker(false)}
       />

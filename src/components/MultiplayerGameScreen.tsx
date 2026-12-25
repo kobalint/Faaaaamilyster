@@ -61,6 +61,9 @@ interface MultiplayerGameScreenProps {
   reactions?: ReactionEvent[];
   onAction: (action: ClientAction) => void;
   onOpenDevicePicker?: () => void;
+  isPhoneMode?: boolean;
+  phoneActivating?: boolean;
+  onActivatePhonePlayback?: () => void;
   onOpenSettings?: () => void;
   onReconnect?: () => void;
   onPlayAgain?: () => void;
@@ -79,6 +82,9 @@ export function MultiplayerGameScreen({
   reactions = [],
   onAction,
   onOpenDevicePicker,
+  isPhoneMode = false,
+  phoneActivating = false,
+  onActivatePhonePlayback,
   onOpenSettings,
   onReconnect,
   onPlayAgain,
@@ -1196,6 +1202,11 @@ export function MultiplayerGameScreen({
                     clientId: myClientId,
                     command: deltaMs < 0 ? 'seek_back' : 'seek_forward',
                   })
+                }
+                isPhoneMode={isPhoneMode}
+                phoneActivating={phoneActivating}
+                onActivatePhonePlayback={
+                  isHost && !isDemo ? onActivatePhonePlayback : undefined
                 }
                 onOpenDevicePicker={isHost && !isDemo ? onOpenDevicePicker : undefined}
               />

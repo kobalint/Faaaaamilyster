@@ -21,6 +21,7 @@ import {
 } from '../services/sonosLocal';
 import type { DevicePinMode } from '../services/storage';
 import {
+  activateThisPhonePlayback,
   getAllKnownDevices,
   openSpotifyAppDeepLink,
   switchToPhoneForAirPlay,
@@ -32,6 +33,7 @@ interface DevicePickerProps {
   selectedDeviceId?: string;
   selectedSonosSpeaker?: LocalSonosSpeaker | null;
   onSelectDevice: (device: SpotifyDevice | null) => void;
+  onSelectPhoneMode?: (device?: SpotifyDevice) => void;
   onSelectSonosSpeaker?: (speaker: LocalSonosSpeaker) => void;
   onClose: () => void;
   platformOverride?: 'android-apk' | 'ios' | 'web';
@@ -51,6 +53,7 @@ export function DevicePicker({
   selectedDeviceId,
   selectedSonosSpeaker = null,
   onSelectDevice,
+  onSelectPhoneMode,
   onSelectSonosSpeaker,
   onClose,
   platformOverride,
@@ -72,6 +75,11 @@ export function DevicePicker({
   // iOS AirPlay 2 helper state
   const [airPlaySwitching, setAirPlaySwitching] = useState(false);
   const [airPlayNotice, setAirPlayNotice] = useState<string | null>(null);
+
+  // Dedicated "Saját telefon (Spotify)" mode state
+  const [phoneActivating, setPhoneActivating] = useState(false);
+  const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
 
   const loadDevices = useCallback(async () => {
     setLoading(true);
@@ -127,14 +135,54 @@ export function DevicePicker({
       scanSonos();
     }
     setAirPlayNotice(null);
+    setPhoneNotice(null);
+    setPhoneError(null);
   }, [isOpen, platform, loadDevices, scanSonos]);
 
   if (!isOpen) return null;
 
   const isSonosMode =
     devicePinMode === 'sonos-local' && Boolean(selectedSonosSpeaker);
+  const isPhoneMode = !isSonosMode && devicePinMode === 'phone';
   const isAutoSelected =
-    !isSonosMode && (devicePinMode !== 'manual' || !selectedDeviceId);
+    !isSonosMode && !isPhoneMode && (devicePinMode !== 'manual' || !selectedDeviceId);
+
+  const handleActivatePhone = async () => {
+    setPhoneActivating(true);
+    setPhoneError(null);
+    setPhoneNotice(null);
+    try {
+      const res = await activateThisPhonePlayback({
+        preferredDeviceId: selectedDeviceId,
+        allowColdLaunch: true,
+      });
+      if (res.status === 'ready') {
+        if (onSelectPhoneMode) {
+          onSelectPhoneMode(res.device);
+        } else {
+          onSelectDevice(res.device);
+        }
+        onClose();
+        return;
+      }
+      if (res.status === 'launched') {
+        onSelectPhoneMode?.(undefined);
+        setPhoneNotice(
+          'Megnyitottuk a Spotify-t az ébresztéshez — amint visszalépsz ide, automatikusan kapcsolódik!'
+        );
+        return;
+      }
+      setPhoneError(res.reason);
+    } catch (err) {
+      setPhoneError(
+        err instanceof Error
+          ? err.message
+          : 'Nem sikerült felébreszteni a telefonod Spotify-ját.'
+      );
+    } finally {
+      setPhoneActivating(false);
+    }
+  };
 
   const handleSwitchForAirPlay = async () => {
     setAirPlaySwitching(true);
@@ -176,6 +224,54 @@ export function DevicePicker({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Dedicated 1-tap "Saját telefon (Spotify)" mode */}
+        <section className="mt-3 space-y-2 rounded-2xl border border-[#1DB954]/50 bg-[#1DB954]/10 p-3.5">
+          <button
+            type="button"
+            disabled={phoneActivating}
+            onClick={handleActivatePhone}
+            className="flex w-full items-center justify-between gap-3 text-left transition active:scale-[0.98] disabled:opacity-60"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1DB954] text-[#0E0A1A] shadow-md">
+                {phoneActivating ? (
+                  <RefreshCw className="h-5 w-5 animate-spin" />
+                ) : (
+                  <Smartphone className="h-5 w-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-black text-white">
+                  {phoneActivating
+                    ? 'Telefon ébresztése...'
+                    : 'Saját telefon (Spotify)'}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-emerald-100/85">
+                  {platform === 'android-apk'
+                    ? '1 koppintással felébreszti a telefonod Spotify-ját, és lekapcsolódáskor automatikusan újracsatlakozik.'
+                    : 'A saját telefonodra váltja a Spotify-t (telefon hangszóró, Bluetooth vagy AirPlay 2).'}
+                </p>
+              </div>
+            </div>
+            {isPhoneMode && !phoneActivating && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1DB954] px-2.5 py-1 text-[10px] font-black text-[#0E0A1A]">
+                Aktív <Check className="h-3 w-3 stroke-[3]" />
+              </span>
+            )}
+          </button>
+
+          {phoneNotice && (
+            <p className="rounded-xl bg-[#00E5FF]/15 p-2 text-[11px] font-semibold text-cyan-100">
+              {phoneNotice}
+            </p>
+          )}
+          {phoneError && (
+            <p className="rounded-xl bg-red-500/20 p-2 text-[11px] text-red-100">
+              {phoneError}
+            </p>
+          )}
+        </section>
 
         {/* Android APK: Direct local Wi-Fi Sonos control (bypasses Spotify 403 block) */}
         {platform === 'android-apk' && (

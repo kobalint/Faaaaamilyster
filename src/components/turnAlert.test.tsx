@@ -806,5 +806,52 @@ describe('Active turn visual alert rendering', () => {
     expect(gameoverHtml).toContain('Livin on a Prayer');
     expect(gameoverHtml).toContain('Bon Jovi');
     expect(gameoverHtml).toContain('Győztes dal szüneteltetése');
+
+    // Dedicated "Saját telefon (Spotify)" button renders in DevicePicker & VinylPlayer
+    for (const plat of ['android-apk', 'ios', 'web'] as const) {
+      const pickerHtml = renderToStaticMarkup(
+        <DevicePicker
+          isOpen={true}
+          devicePinMode="phone"
+          platformOverride={plat}
+          onSelectDevice={() => undefined}
+          onSelectPhoneMode={() => undefined}
+          onClose={() => undefined}
+        />
+      );
+      expect(pickerHtml).toContain('Saját telefon (Spotify)');
+      expect(pickerHtml).toContain('Aktív');
+    }
+
+    const vinylPhoneHtml = renderToStaticMarkup(
+      <VinylPlayer
+        isPlaying={false}
+        isLoading={false}
+        isDemoMode={false}
+        isPhoneMode={false}
+        errorMessage="No active device"
+        onActivatePhonePlayback={() => undefined}
+        onTogglePlay={() => undefined}
+        onRestart={() => undefined}
+        onSeekDelta={() => undefined}
+      />
+    );
+    expect(vinylPhoneHtml).toContain('Saját telefonon lejátszás');
+    expect(vinylPhoneHtml).toContain('Saját telefon ébresztése');
+
+    const vinylPhoneActiveHtml = renderToStaticMarkup(
+      <VinylPlayer
+        isPlaying={true}
+        isLoading={false}
+        isDemoMode={false}
+        isPhoneMode={true}
+        errorMessage={null}
+        onActivatePhonePlayback={() => undefined}
+        onTogglePlay={() => undefined}
+        onRestart={() => undefined}
+        onSeekDelta={() => undefined}
+      />
+    );
+    expect(vinylPhoneActiveHtml).toContain('Saját telefon (aktív) • Újraébresztés');
   });
 });

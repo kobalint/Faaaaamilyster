@@ -1,4 +1,4 @@
-import { AlertCircle, Pause, Play, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
+import { AlertCircle, Pause, Play, RefreshCw, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
 import type { AppThemeId } from '../types/game';
 import { getThemeMeta } from '../theme/themes';
 import { VinylSkinArt } from './VinylSkinArt';
@@ -9,6 +9,9 @@ interface VinylPlayerProps {
   isDemoMode: boolean;
   themeId?: AppThemeId;
   errorMessage: string | null;
+  isPhoneMode?: boolean;
+  phoneActivating?: boolean;
+  onActivatePhonePlayback?: () => void;
   onTogglePlay: () => void;
   onRestart: () => void;
   onSeekDelta: (deltaMs: number) => void;
@@ -21,6 +24,9 @@ export function VinylPlayer({
   isDemoMode,
   themeId = 'neon',
   errorMessage,
+  isPhoneMode = false,
+  phoneActivating = false,
+  onActivatePhonePlayback,
   onTogglePlay,
   onRestart,
   onSeekDelta,
@@ -163,22 +169,63 @@ export function VinylPlayer({
         )}
       </div>
 
+      {!isDemoMode && onActivatePhonePlayback && (
+        <button
+          type="button"
+          disabled={phoneActivating}
+          onClick={onActivatePhonePlayback}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-55 ${
+            isPhoneMode
+              ? 'border-[#1DB954]/60 bg-[#1DB954]/15 text-emerald-200'
+              : 'border-white/15 bg-white/5 text-white/85 hover:bg-white/10'
+          }`}
+        >
+          {phoneActivating ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#1DB954]" />
+          ) : (
+            <Smartphone className="h-3.5 w-3.5 text-[#1DB954]" />
+          )}
+          {phoneActivating
+            ? 'Telefon ébresztése...'
+            : isPhoneMode
+              ? 'Saját telefon (aktív) • Újraébresztés'
+              : 'Saját telefonon lejátszás'}
+        </button>
+      )}
+
       {errorMessage && (
         <div className="w-full rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-left text-xs text-amber-100">
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
             <div className="flex-1 space-y-2">
               <p className="leading-relaxed">{errorMessage}</p>
-              {onOpenDevicePicker && (
-                <button
-                  type="button"
-                  onClick={onOpenDevicePicker}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#0E0A1A] active:scale-95"
-                >
-                  <Smartphone className="h-3.5 w-3.5" />
-                  Eszköz kiválasztása
-                </button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {onActivatePhonePlayback && (
+                  <button
+                    type="button"
+                    disabled={phoneActivating}
+                    onClick={onActivatePhonePlayback}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1DB954] px-3 py-1.5 text-xs font-bold text-[#0E0A1A] active:scale-95 disabled:opacity-55"
+                  >
+                    {phoneActivating ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Smartphone className="h-3.5 w-3.5" />
+                    )}
+                    Saját telefon ébresztése
+                  </button>
+                )}
+                {onOpenDevicePicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenDevicePicker}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#0E0A1A] active:scale-95"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    Eszköz kiválasztása
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

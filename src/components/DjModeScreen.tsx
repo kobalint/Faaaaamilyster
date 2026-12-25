@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import {
   ChevronDown,
   ChevronUp,
@@ -20,6 +22,7 @@ import {
   type LocalSonosSpeaker,
 } from '../services/sonosLocal';
 import {
+  activateThisPhonePlayback,
   getPlaybackPositionMs,
   pausePlayback,
   playTrack,
@@ -77,8 +80,13 @@ export function DjModeScreen({
   const [selectedSonosSpeaker, setSelectedSonosSpeaker] = useState<
     LocalSonosSpeaker | undefined
   >(() => getAppPrefs().selectedSonosSpeaker);
+  const [phoneActivating, setPhoneActivating] = useState(false);
+  const pendingPhoneWakeRef = useRef(false);
   const activeDeviceId =
-    devicePinMode === 'manual' ? preferredDeviceId : undefined;
+    devicePinMode === 'manual' || devicePinMode === 'phone'
+      ? preferredDeviceId
+      : undefined;
+  const preferPhoneMode = devicePinMode === 'phone';
   const activeSonosSpeaker =
     devicePinMode === 'sonos-local' && isNativeAndroid()
       ? selectedSonosSpeaker ?? null
@@ -124,7 +132,13 @@ export function DjModeScreen({
         sonosOverride !== undefined ? sonosOverride : activeSonosSpeaker;
       setIsLoading(true);
       try {
-        await playTrack(track.uri, activeDeviceId, offsetMs, targetSonos);
+        await playTrack(
+          track.uri,
+          activeDeviceId,
+          offsetMs,
+          targetSonos,
+          preferPhoneMode
+        );
         if (seq !== playbackSeqRef.current) return;
         loadedTrackUriRef.current = track.uri;
         setIsPlaying(true);
@@ -143,7 +157,7 @@ export function DjModeScreen({
         }
       }
     },
-    [isDemo, activeDeviceId, activeSonosSpeaker, timerSetting]
+    [isDemo, activeDeviceId, activeSonosSpeaker, preferPhoneMode, timerSetting]
   );
 
   useEffect(() => {
@@ -195,7 +209,7 @@ export function DjModeScreen({
         await pausePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(false);
       } else if (loadedTrackUriRef.current === currentTrack.uri) {
-        await resumePlayback(activeDeviceId, activeSonosSpeaker);
+        await resumePlayback(activeDeviceId, activeSonosSpeaker, preferPhoneMode);
         setIsPlaying(true);
       } else {
         await startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
@@ -245,6 +259,117 @@ export function DjModeScreen({
       startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0, null);
     }
   };
+
+  const handleSelectPhoneMode = useCallback(
+    (device?: SpotifyDevice) => {
+      if (activeSonosSpeaker) {
+        pauseSonos(activeSonosSpeaker).catch(() => undefined);
+      }
+      setDevicePinMode('phone');
+      if (device?.id) {
+        setPreferredDeviceId(device.id);
+        pendingPhoneWakeRef.current = false;
+        updateAppPrefs({ devicePinMode: 'phone', preferredDeviceId: device.id });
+        if (currentTrack) {
+          playTrack(
+            currentTrack.uri,
+            device.id,
+            settings.startAtMiddle ? 30000 : 0,
+            null,
+            true
+          )
+            .then(() => {
+              loadedTrackUriRef.current = currentTrack.uri;
+              setIsPlaying(true);
+              setAudioError(null);
+            })
+            .catch((err) => {
+              setAudioError(
+                err instanceof Error
+                  ? err.message
+                  : 'Nem sikerült elindítani a dalt a telefonodon.'
+              );
+            });
+        }
+      } else {
+        pendingPhoneWakeRef.current = true;
+        updateAppPrefs({ devicePinMode: 'phone' });
+      }
+    },
+    [activeSonosSpeaker, currentTrack, settings.startAtMiddle]
+  );
+
+  const handleActivatePhonePlayback = useCallback(async () => {
+    setPhoneActivating(true);
+    setAudioError(null);
+    try {
+      const res = await activateThisPhonePlayback({
+        preferredDeviceId,
+        allowColdLaunch: true,
+      });
+      if (res.status === 'ready') {
+        handleSelectPhoneMode(res.device);
+      } else if (res.status === 'launched') {
+        handleSelectPhoneMode(undefined);
+        setAudioError(
+          'Megnyitottuk a Spotify-t az ébresztéshez — amint visszalépsz ide, automatikusan elindul!'
+        );
+      } else {
+        setAudioError(res.reason);
+      }
+    } catch (err) {
+      setAudioError(
+        err instanceof Error
+          ? err.message
+          : 'Nem sikerült felébreszteni a telefonod Spotify-ját.'
+      );
+    } finally {
+      setPhoneActivating(false);
+    }
+  }, [preferredDeviceId, handleSelectPhoneMode]);
+
+  useEffect(() => {
+    const completePendingWake = async () => {
+      if (!pendingPhoneWakeRef.current) return;
+      pendingPhoneWakeRef.current = false;
+      const res = await activateThisPhonePlayback({
+        preferredDeviceId,
+        allowColdLaunch: false,
+      });
+      if (res.status === 'ready') {
+        handleSelectPhoneMode(res.device);
+      }
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        completePendingWake().catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let removed = false;
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          completePendingWake().catch(() => undefined);
+        }
+      }).then((listener) => {
+        if (removed) {
+          listener.remove().catch(() => undefined);
+        } else {
+          capHandle = listener;
+        }
+      });
+    }
+
+    return () => {
+      removed = true;
+      document.removeEventListener('visibilitychange', onVis);
+      capHandle?.remove().catch(() => undefined);
+    };
+  }, [preferredDeviceId, handleSelectPhoneMode]);
 
   const handleSelectSonosSpeaker = (speaker: LocalSonosSpeaker) => {
     if (devicePinMode !== 'sonos-local') {
@@ -345,6 +470,11 @@ export function DjModeScreen({
               activeSonosSpeaker
             );
           }}
+          isPhoneMode={devicePinMode === 'phone'}
+          phoneActivating={phoneActivating}
+          onActivatePhonePlayback={
+            !isDemo ? handleActivatePhonePlayback : undefined
+          }
           onOpenDevicePicker={!isDemo ? () => setShowDevicePicker(true) : undefined}
         />
 
@@ -422,6 +552,7 @@ export function DjModeScreen({
         selectedDeviceId={preferredDeviceId}
         selectedSonosSpeaker={selectedSonosSpeaker}
         onSelectDevice={handleSelectDevice}
+        onSelectPhoneMode={handleSelectPhoneMode}
         onSelectSonosSpeaker={handleSelectSonosSpeaker}
         onClose={() => setShowDevicePicker(false)}
       />

@@ -10,9 +10,16 @@ const pauseSonosMock = vi.fn();
 const resumeSonosMock = vi.fn();
 const seekSonosMock = vi.fn();
 const getSonosPositionMsMock = vi.fn();
+const wakePhoneSpotifyBackgroundMock = vi.fn(async () => false);
+const launchPhoneSpotifyForWakeMock = vi.fn(async () => false);
 
 vi.mock('./spotifyApi', () => ({
   spotifyFetch: (...args: unknown[]) => spotifyFetchMock(...args),
+}));
+
+vi.mock('./phoneSpotify', () => ({
+  wakePhoneSpotifyBackground: () => wakePhoneSpotifyBackgroundMock(),
+  launchPhoneSpotifyForWake: () => launchPhoneSpotifyForWakeMock(),
 }));
 
 vi.mock('./sonosLocal', async () => {
@@ -34,6 +41,7 @@ vi.mock('./sonosLocal', async () => {
 });
 
 import {
+  activateThisPhonePlayback,
   findBestAvailableDevice,
   formatRestrictedError,
   getAllKnownDevices,
@@ -75,6 +83,10 @@ describe('spotifyPlayer Sonos, AirPlay 2 & Connect handling', () => {
     resumeSonosMock.mockReset();
     seekSonosMock.mockReset();
     getSonosPositionMsMock.mockReset();
+    wakePhoneSpotifyBackgroundMock.mockReset();
+    wakePhoneSpotifyBackgroundMock.mockResolvedValue(false);
+    launchPhoneSpotifyForWakeMock.mockReset();
+    launchPhoneSpotifyForWakeMock.mockResolvedValue(false);
   });
 
   it('omits ?device_id in auto mode so active unrestricted speaker stays active', async () => {
@@ -260,6 +272,123 @@ describe('spotifyPlayer Sonos, AirPlay 2 & Connect handling', () => {
       await vi.advanceTimersByTimeAsync(750);
 
       expect(playCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('activateThisPhonePlayback silently wakes Android Spotify in background and transfers playback', async () => {
+    vi.useFakeTimers();
+    try {
+      isNativeAndroidMock.mockReturnValue(true);
+      wakePhoneSpotifyBackgroundMock.mockResolvedValueOnce(true);
+
+      let deviceChecks = 0;
+      const myPhone = makeDevice({
+        id: 'my-android',
+        name: 'Galaxy S24',
+        type: 'Smartphone',
+        is_active: false,
+      });
+
+      spotifyFetchMock.mockImplementation((endpoint: string, init?: { method?: string }) => {
+        if (endpoint === '/me/player/devices') {
+          deviceChecks += 1;
+          return Promise.resolve({
+            devices: deviceChecks >= 2 ? [myPhone] : [],
+          });
+        }
+        if (endpoint === '/me/player' && init?.method === 'PUT') {
+          return Promise.resolve(undefined);
+        }
+        return Promise.resolve({ device: null });
+      });
+
+      const promise = activateThisPhonePlayback({ allowColdLaunch: true });
+      await vi.advanceTimersByTimeAsync(1200);
+      const res = await promise;
+
+      expect(wakePhoneSpotifyBackgroundMock).toHaveBeenCalledTimes(1);
+      expect(launchPhoneSpotifyForWakeMock).not.toHaveBeenCalled();
+      expect(res).toEqual({
+        status: 'ready',
+        device: { ...myPhone, is_active: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('activateThisPhonePlayback falls back to cold launch when background wake does not reveal a phone', async () => {
+    vi.useFakeTimers();
+    try {
+      isNativeAndroidMock.mockReturnValue(true);
+      wakePhoneSpotifyBackgroundMock.mockResolvedValueOnce(true);
+      launchPhoneSpotifyForWakeMock.mockResolvedValueOnce(true);
+
+      spotifyFetchMock.mockImplementation((endpoint: string) => {
+        if (endpoint === '/me/player/devices') {
+          return Promise.resolve({ devices: [] });
+        }
+        return Promise.resolve({ device: null });
+      });
+
+      const promise = activateThisPhonePlayback({ allowColdLaunch: true });
+      await vi.advanceTimersByTimeAsync(3000);
+      const res = await promise;
+
+      expect(wakePhoneSpotifyBackgroundMock).toHaveBeenCalledTimes(1);
+      expect(launchPhoneSpotifyForWakeMock).toHaveBeenCalledTimes(1);
+      expect(res).toEqual({ status: 'launched' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('playTrack in preferPhoneMode wakes sleeping phone on 404 and never hijacks a computer', async () => {
+    vi.useFakeTimers();
+    try {
+      isNativeAndroidMock.mockReturnValue(true);
+      wakePhoneSpotifyBackgroundMock.mockResolvedValueOnce(true);
+
+      const laptop = makeDevice({
+        id: 'laptop-1',
+        name: 'MacBook',
+        type: 'Computer',
+      });
+      const phone = makeDevice({
+        id: 'phone-1',
+        name: 'Pixel 9',
+        type: 'Smartphone',
+      });
+      let devicesPolls = 0;
+      const playCalls: string[] = [];
+
+      spotifyFetchMock.mockImplementation((endpoint: string, init?: { method?: string }) => {
+        if (endpoint.startsWith('/me/player/play') && init?.method === 'PUT') {
+          playCalls.push(endpoint);
+          if (playCalls.length === 1) {
+            return Promise.reject(new Error('404 No active device found'));
+          }
+          return Promise.resolve(undefined);
+        }
+        if (endpoint === '/me/player/devices') {
+          devicesPolls += 1;
+          return Promise.resolve({
+            devices: devicesPolls >= 2 ? [laptop, phone] : [laptop],
+          });
+        }
+        return Promise.resolve(undefined);
+      });
+
+      const promise = playTrack('spotify:track:phone1', 'phone-1', 0, null, true);
+      await vi.advanceTimersByTimeAsync(1500);
+      await promise;
+
+      expect(wakePhoneSpotifyBackgroundMock).toHaveBeenCalledTimes(1);
+      expect(playCalls[playCalls.length - 1]).toBe(
+        '/me/player/play?device_id=phone-1'
+      );
     } finally {
       vi.useRealTimers();
     }

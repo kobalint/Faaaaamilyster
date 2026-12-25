@@ -1,5 +1,9 @@
 import type { SpotifyDevice } from '../types/game';
 import {
+  launchPhoneSpotifyForWake,
+  wakePhoneSpotifyBackground,
+} from './phoneSpotify';
+import {
   getSonosPositionMs,
   isIOSDevice,
   isNativeAndroid,
@@ -83,6 +87,90 @@ export async function transferPlayback(
       play,
     }),
   });
+}
+
+/**
+ * Finds an unrestricted Smartphone or Tablet Spotify Connect device for the
+ * dedicated "Saját telefon" playback mode (never returns Sonos/speakers).
+ */
+export async function findPhoneDevice(
+  preferredDeviceId?: string
+): Promise<SpotifyDevice | null> {
+  const all = await getAllKnownDevices();
+  const candidates = all.filter((d) => {
+    if (!d.id || d.is_restricted) return false;
+    const t = (d.type || '').toLowerCase();
+    return t.includes('smartphone') || t.includes('tablet');
+  });
+  if (candidates.length === 0) return null;
+
+  if (preferredDeviceId) {
+    const exact = candidates.find((d) => d.id === preferredDeviceId);
+    if (exact) return exact;
+  }
+
+  candidates.sort((a, b) => {
+    const rank = (d: SpotifyDevice) =>
+      (d.type || '').toLowerCase().includes('smartphone') ? 0 : 1;
+    const rDiff = rank(a) - rank(b);
+    if (rDiff !== 0) return rDiff;
+    return Number(b.is_active) - Number(a.is_active);
+  });
+
+  return candidates[0] ?? null;
+}
+
+export type PhoneActivationResult =
+  | { status: 'ready'; device: SpotifyDevice }
+  | { status: 'launched' }
+  | { status: 'unavailable'; reason: string };
+
+/**
+ * 1-tap helper for "📱 Saját telefon (Spotify)":
+ * 1) Transfers playback if phone is already awake in Spotify Connect.
+ * 2) On native Android APK, silently wakes Spotify in the background via media
+ *    keys and polls up to ~2.4s before resorting to a cold launch.
+ * 3) Optionally cold-launches Spotify to wake Connect when completely killed.
+ */
+export async function activateThisPhonePlayback(opts?: {
+  preferredDeviceId?: string;
+  allowColdLaunch?: boolean;
+}): Promise<PhoneActivationResult> {
+  const preferredId = opts?.preferredDeviceId;
+  const allowColdLaunch = opts?.allowColdLaunch ?? true;
+
+  const existing = await findPhoneDevice(preferredId).catch(() => null);
+  if (existing) {
+    await transferPlayback(existing.id, false);
+    return { status: 'ready', device: { ...existing, is_active: true } };
+  }
+
+  if (isNativeAndroid()) {
+    const attempted = await wakePhoneSpotifyBackground();
+    if (attempted) {
+      for (let i = 0; i < 6; i += 1) {
+        await delay(400);
+        const woke = await findPhoneDevice(preferredId).catch(() => null);
+        if (woke) {
+          await transferPlayback(woke.id, false);
+          return { status: 'ready', device: { ...woke, is_active: true } };
+        }
+      }
+    }
+  }
+
+  if (allowColdLaunch) {
+    const launched = await launchPhoneSpotifyForWake();
+    if (launched) {
+      return { status: 'launched' };
+    }
+  }
+
+  return {
+    status: 'unavailable',
+    reason:
+      'Nem látszik ébren lévő telefon a Spotifyban — nyisd meg egy pillanatra a Spotify appot, majd lépj vissza!',
+  };
 }
 
 /**
@@ -205,7 +293,8 @@ export async function playTrack(
   uri: string,
   deviceId?: string,
   positionMs = 0,
-  sonosSpeaker?: LocalSonosSpeaker | null
+  sonosSpeaker?: LocalSonosSpeaker | null,
+  preferPhoneMode = false
 ): Promise<void> {
   if (sonosSpeaker && isNativeAndroid()) {
     await playSpotifyTrackOnSonos(sonosSpeaker, uri, positionMs);
@@ -266,6 +355,45 @@ export async function playTrack(
     }
   };
 
+  const recoverPhoneAndPlay = async () => {
+    let phone = await findPhoneDevice(deviceId).catch(() => null);
+    if (!phone && isNativeAndroid()) {
+      const attempted = await wakePhoneSpotifyBackground();
+      if (attempted) {
+        for (let i = 0; i < 5; i += 1) {
+          await delay(400);
+          phone = await findPhoneDevice(deviceId).catch(() => null);
+          if (phone) break;
+        }
+      }
+    }
+    if (!phone?.id) {
+      throw new Error(
+        'A telefonod Spotify alkalmazása elaludt — koppints a „📱 Saját telefon (ébresztés)” gombra!'
+      );
+    }
+    await transferPlayback(phone.id, false).catch(() => undefined);
+    await delay(250);
+    await tryPlayWithSeekFallback(phone.id);
+  };
+
+  // Dedicated "Saját telefon" mode: wake phone silently on 404, never hijack speakers/computers
+  if (preferPhoneMode) {
+    if (deviceId) {
+      try {
+        await tryPlayWithSeekFallback(deviceId);
+        return;
+      } catch (err) {
+        if (isRestrictedDeviceError(err)) throw formatRestrictedError();
+        if (!isNoActiveDeviceError(err)) throw err;
+        await recoverPhoneAndPlay();
+        return;
+      }
+    }
+    await recoverPhoneAndPlay();
+    return;
+  }
+
   // Manual pinned device mode
   if (deviceId) {
     try {
@@ -310,7 +438,8 @@ export async function playTrack(
 
 export async function resumePlayback(
   deviceId?: string,
-  sonosSpeaker?: LocalSonosSpeaker | null
+  sonosSpeaker?: LocalSonosSpeaker | null,
+  preferPhoneMode = false
 ): Promise<void> {
   if (sonosSpeaker && isNativeAndroid()) {
     await resumeSonos(sonosSpeaker);
@@ -331,6 +460,28 @@ export async function resumePlayback(
   } catch (err) {
     if (isRestrictedDeviceError(err)) throw formatRestrictedError();
     if (!isNoActiveDeviceError(err)) throw err;
+    if (preferPhoneMode) {
+      let phone = await findPhoneDevice(deviceId).catch(() => null);
+      if (!phone && isNativeAndroid()) {
+        const attempted = await wakePhoneSpotifyBackground();
+        if (attempted) {
+          for (let i = 0; i < 5; i += 1) {
+            await delay(400);
+            phone = await findPhoneDevice(deviceId).catch(() => null);
+            if (phone) break;
+          }
+        }
+      }
+      if (!phone?.id) {
+        throw new Error(
+          'A telefonod Spotify alkalmazása elaludt — koppints a „📱 Saját telefon (ébresztés)” gombra!'
+        );
+      }
+      await transferPlayback(phone.id, false).catch(() => undefined);
+      await delay(250);
+      await sendResume(phone.id);
+      return;
+    }
     const fallback = await findBestAvailableDevice(deviceId);
     if (!fallback?.id) throw err;
     if (!fallback.is_active) {

@@ -23,7 +23,7 @@ export interface PkceSession {
 }
 
 export type ConnectionMode = 'auto' | 'cloudflare' | 'p2p';
-export type DevicePinMode = 'auto' | 'manual' | 'sonos-local';
+export type DevicePinMode = 'auto' | 'manual' | 'phone' | 'sonos-local';
 
 export interface AppPrefs {
   sfxMuted: boolean;
@@ -243,13 +243,17 @@ export function getAppPrefs(): AppPrefs {
     const devicePinMode: DevicePinMode =
       parsed?.devicePinMode === 'sonos-local' && validSonos
         ? 'sonos-local'
-        : parsed?.devicePinMode === 'manual'
-          ? 'manual'
-          : 'auto';
+        : parsed?.devicePinMode === 'phone'
+          ? 'phone'
+          : parsed?.devicePinMode === 'manual'
+            ? 'manual'
+            : 'auto';
     return {
       sfxMuted: Boolean(parsed?.sfxMuted),
       preferredDeviceId:
-        devicePinMode === 'manual' ? parsed?.preferredDeviceId : undefined,
+        devicePinMode === 'manual' || devicePinMode === 'phone'
+          ? parsed?.preferredDeviceId
+          : undefined,
       devicePinMode,
       selectedSonosSpeaker: validSonos,
       theme: normalizeThemeId(parsed?.theme),
