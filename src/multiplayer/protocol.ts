@@ -129,6 +129,8 @@ export interface PublicGameState {
   roundHistory: RoundHistoryEntry[];
   timerRemainingMs: number | null;
   timerTotalMs: number | null;
+  canReturnToLastReveal: boolean;
+  canReplayTurn: boolean;
   playback: PlaybackMirror;
   pendingJoinRequests: PendingJoinRequest[];
 }
@@ -177,10 +179,15 @@ export type ClientAction =
       type: 'TOGGLE_BONUS_TOKEN';
       clientId: string;
       targetPlayerId?: string;
+      bonusDelta?: 0 | 0.5 | 1;
     }
   | { type: 'OVERRIDE_YEAR'; clientId: string; year: number }
   | { type: 'NEXT_TURN'; clientId: string; expectedRound?: number }
   | { type: 'HOST_FORCE_SKIP_TURN'; clientId: string; expectedRound?: number }
+  | { type: 'HOST_FREE_SKIP_TRACK'; clientId: string; expectedRound?: number }
+  | { type: 'HOST_REPLAY_TURN_NEW_TRACK'; clientId: string }
+  | { type: 'HOST_RETURN_TO_LAST_REVEAL'; clientId: string }
+  | { type: 'KICK_PLAYER'; clientId: string; targetPlayerId: string }
   | {
       type: 'APPROVE_LATE_JOIN';
       clientId: string;
@@ -270,6 +277,8 @@ export function sanitizeGameStateForClients(
     roundHistory: state.roundHistory ?? [],
     timerRemainingMs: meta.timerRemainingMs ?? null,
     timerTotalMs: meta.timerTotalMs ?? null,
+    canReturnToLastReveal: Boolean(state.lastRevealSnapshot),
+    canReplayTurn: Boolean(state.turnStartSnapshot),
     playback: meta.playback,
     pendingJoinRequests: meta.pendingJoinRequests ?? [],
   };

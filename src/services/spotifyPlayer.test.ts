@@ -238,4 +238,30 @@ describe('spotifyPlayer Sonos, AirPlay 2 & Connect handling', () => {
       body: JSON.stringify({ device_ids: ['iphone-1'], play: false }),
     });
   });
+
+  it('re-sends play when Spotify reports a different active track URI after playTrack', async () => {
+    vi.useFakeTimers();
+    try {
+      let playCount = 0;
+      spotifyFetchMock.mockImplementation((endpoint: string, init?: { method?: string }) => {
+        if (endpoint === '/me/player/play' && init?.method === 'PUT') {
+          playCount += 1;
+          return Promise.resolve(undefined);
+        }
+        if (endpoint === '/me/player') {
+          return Promise.resolve({
+            item: { uri: 'spotify:track:WRONG_OLD_TRACK' },
+          });
+        }
+        return Promise.resolve(undefined);
+      });
+
+      await playTrack('spotify:track:CORRECT_TRACK', undefined, 0);
+      await vi.advanceTimersByTimeAsync(750);
+
+      expect(playCount).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -8,7 +8,11 @@ import {
   drawNextTrack,
   forceSkipTurn,
   overrideCurrentTrackYearOnReveal,
+  removePlayerMidGame,
+  replayTurnWithNewTrack,
+  returnToLastReveal,
   revealAndScore,
+  skipTrackFree,
   skipTrackWithToken,
   submitPlayerGuess,
   toggleBonusTokenOnReveal,
@@ -106,6 +110,7 @@ export class HostSessionController {
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   private phaseDeadlineAt: number | null = null;
   private phaseTotalMs: number | null = null;
+  private playbackSeq = 0;
   private playback: PlaybackMirror = {
     isPlaying: false,
     isLoading: false,
@@ -367,6 +372,7 @@ export class HostSessionController {
   updateRoomPreferences(patch: {
     theme?: AppThemeId;
     allowGuestCustomTheme?: boolean;
+    allowGuestThemeStealText?: boolean;
     stealBannerText?: string;
     keepPlayingOnReveal?: boolean;
     turnTimerSeconds?: TurnTimerSeconds;
@@ -374,6 +380,8 @@ export class HostSessionController {
     refundTokenOnSuccessfulSteal?: boolean;
     allowEveryoneGuess?: boolean;
     everyoneGuessWinnerLimit?: number | null;
+    allowHalfTokensForPartialGuess?: boolean;
+    allowBuyCardWithTokens?: boolean;
     assignRandomNames?: boolean;
   }): void {
     this.settings = { ...this.settings, ...patch };
@@ -1009,7 +1017,8 @@ export class HostSessionController {
         if (!isHostAction && !isSelfActiveAction) return;
         this.gameState = toggleBonusTokenOnReveal(
           this.gameState,
-          action.targetPlayerId
+          action.targetPlayerId,
+          action.bonusDelta
         );
         this.syncGameOnly();
         return;
@@ -1066,6 +1075,121 @@ export class HostSessionController {
         this.playback = { isPlaying: false, isLoading: false, error: null };
         this.gameState = forceSkipTurn(this.gameState);
         this.syncGameOnly();
+        return;
+      }
+
+      case 'HOST_FREE_SKIP_TRACK': {
+        if (action.clientId !== this.hostClientId) return;
+        if (
+          action.expectedRound !== undefined &&
+          action.expectedRound !== this.gameState.roundNumber
+        ) {
+          return;
+        }
+        if (this.gameState.turnPhase !== 'listening') return;
+        const next = skipTrackFree(this.gameState);
+        if (next === this.gameState) return;
+        this.gameState = next;
+        this.schedulePhaseTimerForCurrentState();
+        this.broadcast({
+          type: 'ERROR_TOAST',
+          message: '⏭️ A Házigazda ingyen új dalt indított!',
+        });
+        this.onErrorToast?.('⏭️ A Házigazda ingyen új dalt indított!');
+        this.syncGameOnly();
+        if (next.currentTrack) {
+          const offset = next.settings.startAtMiddle ? 30000 : 0;
+          this.triggerPlaybackStart(next.currentTrack, offset);
+        }
+        return;
+      }
+
+      case 'HOST_REPLAY_TURN_NEW_TRACK': {
+        if (action.clientId !== this.hostClientId) return;
+        if (!this.gameState.turnStartSnapshot) return;
+        const next = replayTurnWithNewTrack(this.gameState);
+        if (next === this.gameState) return;
+        this.gameState = next;
+        this.stealPassPlayerIds.clear();
+        this.schedulePhaseTimerForCurrentState();
+        this.broadcast({
+          type: 'ERROR_TOAST',
+          message: '🔄 A kör újraindult egy új dallal!',
+        });
+        this.onErrorToast?.('🔄 A kör újraindult egy új dallal!');
+        this.syncGameOnly();
+        if (next.currentTrack) {
+          const offset = next.settings.startAtMiddle ? 30000 : 0;
+          this.triggerPlaybackStart(next.currentTrack, offset);
+        }
+        return;
+      }
+
+      case 'HOST_RETURN_TO_LAST_REVEAL': {
+        if (action.clientId !== this.hostClientId) return;
+        if (!this.gameState.lastRevealSnapshot) return;
+        this.clearPhaseTimer();
+        this.stopPlaybackQuietly();
+        this.stealPassPlayerIds.clear();
+        this.gameState = returnToLastReveal(this.gameState);
+        this.broadcast({
+          type: 'ERROR_TOAST',
+          message: '↩️ Visszalépve az előző felfedéshez!',
+        });
+        this.onErrorToast?.('↩️ Visszalépve az előző felfedéshez!');
+        this.syncGameOnly();
+        return;
+      }
+
+      case 'KICK_PLAYER': {
+        if (action.clientId !== this.hostClientId) return;
+        if (action.targetPlayerId === this.hostClientId) return;
+        const targetMember = this.members.find(
+          (m) => m.clientId === action.targetPlayerId
+        );
+        const targetPlayer = this.gameState.players.find(
+          (p) => p.id === action.targetPlayerId
+        );
+        if (!targetPlayer) return;
+        if (this.gameState.players.length <= 1) return;
+
+        const wasActive =
+          this.gameState.players[this.gameState.currentPlayerIndex]?.id ===
+          action.targetPlayerId;
+
+        if (targetMember?.peerId) {
+          this.sendToPeer(targetMember.peerId, {
+            type: 'ROOM_CLOSED',
+            reason:
+              'A Házigazda eltávolított a játékból. A szobakóddal bármikor újracsatlakozhatsz!',
+          });
+          this.peerToClient.delete(targetMember.peerId);
+        }
+        this.members = this.members.filter(
+          (m) => m.clientId !== action.targetPlayerId
+        );
+        this.stealPassPlayerIds.delete(action.targetPlayerId);
+        this.pendingJoinRequests.delete(action.targetPlayerId);
+        this.gameState = removePlayerMidGame(
+          this.gameState,
+          action.targetPlayerId
+        );
+
+        if (wasActive) {
+          this.clearPhaseTimer();
+          this.stopPlaybackQuietly();
+          this.stealPassPlayerIds.clear();
+          this.playback = { isPlaying: false, isLoading: false, error: null };
+        }
+        const kickedName = targetPlayer.name;
+        this.broadcast({
+          type: 'ERROR_TOAST',
+          message: `👢 ${kickedName} eltávolítva (újracsatlakozhat a kóddal).`,
+        });
+        this.onErrorToast?.(
+          `👢 ${kickedName} eltávolítva (újracsatlakozhat a kóddal).`
+        );
+        this.syncAll();
         return;
       }
 
@@ -1167,13 +1291,16 @@ export class HostSessionController {
   }
 
   private triggerPlaybackStart(track: Track, offsetMs: number): void {
+    const seq = ++this.playbackSeq;
     this.setPlaybackStatus({ isLoading: true, error: null });
     this.playbackHandlers
       .playTrack(track, offsetMs)
       .then(() => {
+        if (seq !== this.playbackSeq) return;
         this.setPlaybackStatus({ isPlaying: true, isLoading: false, error: null });
       })
       .catch((err) => {
+        if (seq !== this.playbackSeq) return;
         this.setPlaybackStatus({
           isPlaying: false,
           isLoading: false,
@@ -1186,6 +1313,7 @@ export class HostSessionController {
   }
 
   private executePlaybackCommand(command: PlaybackCommand, track: Track): void {
+    const seq = ++this.playbackSeq;
     this.setPlaybackStatus({ isLoading: true, error: null });
     const promise =
       command === 'toggle'
@@ -1198,6 +1326,7 @@ export class HostSessionController {
 
     promise
       .then(() => {
+        if (seq !== this.playbackSeq) return;
         const nextPlaying =
           command === 'toggle' ? !this.playback.isPlaying : true;
         this.setPlaybackStatus({
@@ -1207,6 +1336,7 @@ export class HostSessionController {
         });
       })
       .catch((err) => {
+        if (seq !== this.playbackSeq) return;
         this.setPlaybackStatus({
           isLoading: false,
           error:
@@ -1216,6 +1346,7 @@ export class HostSessionController {
   }
 
   private stopPlaybackQuietly(): void {
+    this.playbackSeq += 1;
     this.playback = { ...this.playback, isPlaying: false, isLoading: false };
     this.playbackHandlers.pausePlayback().catch(() => undefined);
   }

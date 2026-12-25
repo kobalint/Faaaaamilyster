@@ -32,6 +32,7 @@ export interface AppPrefs {
   selectedSonosSpeaker?: LocalSonosSpeaker;
   theme: AppThemeId;
   allowGuestCustomTheme: boolean;
+  allowGuestThemeStealText: boolean;
   stealBannerText: string;
   keepPlayingOnReveal: boolean;
   turnTimerSeconds: TurnTimerSeconds;
@@ -212,6 +213,7 @@ export function getAppPrefs(): AppPrefs {
     devicePinMode: 'auto',
     theme: 'neon',
     allowGuestCustomTheme: false,
+    allowGuestThemeStealText: false,
     stealBannerText: DEFAULT_STEAL_BANNER_TEXT,
     keepPlayingOnReveal: true,
     turnTimerSeconds: 0,
@@ -252,6 +254,7 @@ export function getAppPrefs(): AppPrefs {
       selectedSonosSpeaker: validSonos,
       theme: normalizeThemeId(parsed?.theme),
       allowGuestCustomTheme: Boolean(parsed?.allowGuestCustomTheme),
+      allowGuestThemeStealText: Boolean(parsed?.allowGuestThemeStealText),
       stealBannerText:
         typeof parsed?.stealBannerText === 'string' &&
         parsed.stealBannerText.trim().length > 0

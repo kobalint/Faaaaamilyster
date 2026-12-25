@@ -228,9 +228,29 @@ export async function playTrack(
     });
   };
 
+  // Best-effort check: ensure Spotify Connect actually switched to the requested track URI
+  // instead of continuing a previous/autoplay song.
+  const verifyPlayedTrack = (targetDeviceId?: string) => {
+    setTimeout(async () => {
+      try {
+        const state = await spotifyFetch<{
+          item?: { uri?: string; linked_from?: { uri?: string } };
+        }>('/me/player');
+        const activeUri = state?.item?.uri;
+        const linkedUri = state?.item?.linked_from?.uri;
+        if (!activeUri) return;
+        if (activeUri === uri || linkedUri === uri) return;
+        await sendPlay(targetDeviceId, safePos > 0);
+      } catch {
+        // Ignore transient verification errors
+      }
+    }, 650);
+  };
+
   const tryPlayWithSeekFallback = async (targetDeviceId?: string) => {
     try {
       await sendPlay(targetDeviceId, true);
+      verifyPlayedTrack(targetDeviceId);
     } catch (err) {
       if (isRestrictedDeviceError(err)) throw formatRestrictedError();
       if (safePos > 0 && !isNoActiveDeviceError(err)) {
@@ -239,6 +259,7 @@ export async function playTrack(
         setTimeout(() => {
           seekPlayback(safePos, targetDeviceId).catch(() => undefined);
         }, 600);
+        verifyPlayedTrack(targetDeviceId);
         return;
       }
       throw err;

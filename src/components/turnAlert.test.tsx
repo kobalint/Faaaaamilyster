@@ -10,7 +10,11 @@ import { MatchAwardsPanel } from './MatchAwardsPanel';
 import { MultiplayerGameScreen } from './MultiplayerGameScreen';
 import { MultiplayerLobbyScreen } from './MultiplayerLobbyScreen';
 import { RevealCard } from './RevealCard';
+import { ScoreboardModal } from './ScoreboardModal';
+import { SettingsModal } from './SettingsModal';
 import { TargetCardsPicker } from './TargetCardsPicker';
+import { Timeline } from './Timeline';
+import { VinylPlayer } from './VinylPlayer';
 
 function makeTrack(id: string, year: number): Track {
   return {
@@ -79,6 +83,8 @@ function makePublicState(overrides: Partial<PublicGameState> = {}): PublicGameSt
     roundHistory: [],
     timerRemainingMs: null,
     timerTotalMs: null,
+    canReturnToLastReveal: false,
+    canReplayTurn: false,
     playback: { isPlaying: false, isLoading: false, error: null },
     pendingJoinRequests: [],
     ...overrides,
@@ -555,5 +561,92 @@ describe('Active turn visual alert rendering', () => {
     );
     expect(hostLobbyHtml).toContain('Random nevek osztása');
     expect(hostLobbyHtml).toContain('Mindenki tippelhet egyszerre');
+    expect(hostLobbyHtml).toContain('Fél zseton részeredményért');
+    expect(hostLobbyHtml).toContain('Kártya vásárlása 3 zsetonért');
+  });
+
+  it('prevents Timeline card overlap with shrink-0 fixed widths, renders themed Vinyl skins, Marvel/DC folders, and Host kick button', () => {
+    const timelineHtml = renderToStaticMarkup(
+      <Timeline
+        timeline={[makeTrack('t1', 2000), makeTrack('t2', 2015)]}
+        mode="steal"
+        selectedSlotIndex={0}
+        activePlayerName="Lady Gaga Witcher4"
+      />
+    );
+    expect(timelineHtml).toContain('w-[88px] min-w-[88px] shrink-0');
+    expect(timelineHtml).toContain('w-28 min-w-[7rem] shrink-0');
+    expect(timelineHtml).toContain('break-words');
+
+    for (const themeId of [
+      'grinch',
+      'santa',
+      'mcu-spiderman',
+      'dc-batman',
+      'witcher3',
+    ] as const) {
+      const vinylHtml = renderToStaticMarkup(
+        <VinylPlayer
+          isPlaying={true}
+          isLoading={false}
+          isDemoMode={false}
+          themeId={themeId}
+          errorMessage={null}
+          onTogglePlay={() => undefined}
+          onRestart={() => undefined}
+          onSeekDelta={() => undefined}
+        />
+      );
+      expect(vinylHtml).toContain(`data-vinyl-theme="${themeId}"`);
+      expect(vinylHtml).toContain('<svg');
+    }
+
+    const settingsHtml = renderToStaticMarkup(
+      <SettingsModal
+        isOpen={true}
+        localTheme="mcu-ironman"
+        effectiveTheme="mcu-ironman"
+        allowGuestCustomTheme={true}
+        allowGuestThemeStealText={true}
+        stealBannerText="JARVIS, LOPD EL!"
+        keepPlayingOnReveal={true}
+        turnTimerSeconds={0}
+        stealTimerSeconds={0}
+        sfxMuted={false}
+        isGuestInRoom={false}
+        onSelectTheme={() => undefined}
+        onToggleAllowGuestTheme={() => undefined}
+        onToggleAllowGuestThemeStealText={() => undefined}
+        onChangeStealBannerText={() => undefined}
+        onToggleKeepPlayingOnReveal={() => undefined}
+        onChangeTurnTimerSeconds={() => undefined}
+        onChangeStealTimerSeconds={() => undefined}
+        onToggleSfx={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(settingsHtml).toContain('Marvel');
+    expect(settingsHtml).toContain('DC');
+    expect(settingsHtml).toContain('Vendégek saját témájuk lopás-szövegét lássák');
+    expect(settingsHtml).toContain('JARVIS, LOPD EL!');
+
+    const scoreboardHtml = renderToStaticMarkup(
+      <ScoreboardModal
+        isOpen={true}
+        players={[
+          { id: 'h1', name: 'Anya', color: '#FF2E93', emoji: '🦊', timeline: [makeTrack('a', 1990)], tokens: 2.5 },
+          { id: 'g1', name: 'Apa', color: '#00E5FF', emoji: '🐻', timeline: [makeTrack('b', 2000)], tokens: 1 },
+        ]}
+        currentPlayerId="h1"
+        targetCards={10}
+        enableTokens={true}
+        isHost={true}
+        hostClientId="h1"
+        onKickPlayer={() => undefined}
+        onClose={() => undefined}
+      />
+    );
+    expect(scoreboardHtml).toContain('2,5');
+    expect(scoreboardHtml).toContain('Kidobás');
   });
 });

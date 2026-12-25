@@ -21,14 +21,14 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AppThemeId } from '../types/game';
-import { MAX_TOKENS } from '../game/engine';
+import { formatTokenCount, MAX_TOKENS } from '../game/engine';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
 import type {
   ClientAction,
   PublicGameState,
   ReactionEvent,
 } from '../multiplayer/protocol';
-import { resolveStealBannerText } from '../theme/themes';
+import { resolveStealBannerTextForClient } from '../theme/themes';
 import { impactLight, impactMedium, notifyError, notifySuccess, vibrateYourTurn } from '../utils/haptics';
 import {
   playCardFlip,
@@ -54,6 +54,7 @@ interface MultiplayerGameScreenProps {
   publicState: PublicGameState;
   connectionStatus: GuestConnectionStatus | 'host';
   effectiveTheme?: AppThemeId;
+  localTheme?: AppThemeId;
   errorToast: string | null;
   reactions?: ReactionEvent[];
   onAction: (action: ClientAction) => void;
@@ -71,6 +72,7 @@ export function MultiplayerGameScreen({
   publicState,
   connectionStatus,
   effectiveTheme = 'neon',
+  localTheme = effectiveTheme,
   errorToast,
   reactions = [],
   onAction,
@@ -94,6 +96,7 @@ export function MultiplayerGameScreen({
   const [stealRevealUnlocked, setStealRevealUnlocked] = useState(false);
   const [confirmEarlyReveal, setConfirmEarlyReveal] = useState(false);
   const [confirmHostSkip, setConfirmHostSkip] = useState(false);
+  const [confirmHostReplay, setConfirmHostReplay] = useState(false);
 
   const activePlayer = publicState.players[publicState.currentPlayerIndex];
   const myPlayer = publicState.players.find((p) => p.id === myClientId) || null;
@@ -103,7 +106,19 @@ export function MultiplayerGameScreen({
   const allowEveryoneGuess = Boolean(
     publicState.settings.allowEveryoneGuess && publicState.settings.enableTokens
   );
-  const stealLabel = resolveStealBannerText(publicState.settings.stealBannerText);
+  const allowHalfTokens = Boolean(
+    publicState.settings.allowHalfTokensForPartialGuess &&
+      publicState.settings.enableTokens
+  );
+  const allowBuyCard = publicState.settings.allowBuyCardWithTokens === true;
+  const stealLabel = resolveStealBannerTextForClient({
+    hostStealText: publicState.settings.stealBannerText,
+    hostTheme: publicState.settings.theme,
+    localTheme,
+    isGuestInRoom: !isHost,
+    allowGuestCustomTheme: publicState.settings.allowGuestCustomTheme,
+    allowGuestThemeStealText: publicState.settings.allowGuestThemeStealText,
+  });
   const maxStarterCards = Math.max(0, publicState.settings.targetCards - 1);
   const minPlayerCards = publicState.players.reduce(
     (min, p) => Math.min(min, p.timeline.length),
@@ -421,7 +436,7 @@ export function MultiplayerGameScreen({
               </span>
               {publicState.settings.enableTokens && (
                 <span className="font-bold text-[#FFB800]">
-                  🪙{myPlayer.tokens}
+                  🪙{formatTokenCount(myPlayer.tokens)}
                 </span>
               )}
             </>
@@ -462,127 +477,209 @@ export function MultiplayerGameScreen({
         </div>
       </header>
 
-      {isHost && !isMyTurn && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#1A1230]/90 px-3 py-2 text-xs shadow-sm">
-          <span className="truncate font-bold text-white/75">
-            🛡️ Házigazda • {activePlayer.emoji} {activePlayer.name} köre
-          </span>
-          {publicState.turnPhase === 'ready' && (
-            <button
-              key="host-top-start"
-              type="button"
-              onClick={() => {
-                impactMedium();
-                onAction({
-                  type: 'START_TURN',
-                  clientId: myClientId,
-                  expectedRound: publicState.roundNumber,
-                });
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-              Indítás
-            </button>
-          )}
-          {publicState.turnPhase === 'listening' && (
-            <button
-              key="host-top-skip-listening"
-              type="button"
-              onClick={() => {
-                if (!confirmHostSkip) {
-                  impactLight();
-                  setConfirmHostSkip(true);
-                  return;
-                }
-                impactMedium();
-                setConfirmHostSkip(false);
-                onAction({
-                  type: 'HOST_FORCE_SKIP_TURN',
-                  clientId: myClientId,
-                  expectedRound: publicState.roundNumber,
-                });
-              }}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold active:scale-95 ${
-                confirmHostSkip
-                  ? 'bg-rose-500 text-white'
-                  : 'border border-white/20 bg-white/10 text-white/85'
-              }`}
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-              {confirmHostSkip ? 'Biztosan átugrod?' : 'Kör átugrása'}
-            </button>
-          )}
-          {publicState.turnPhase === 'steal' &&
-            (allChallengersDecided ? (
-              <button
-                key="host-top-reveal-ready"
-                type="button"
-                onClick={() => {
-                  impactMedium();
-                  onAction({
-                    type: 'REVEAL_NOW',
-                    clientId: myClientId,
-                    expectedRound: publicState.roundNumber,
-                  });
-                }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-[11px] font-black text-black active:scale-95"
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                Felfedés
-              </button>
-            ) : !stealRevealUnlocked ? (
-              <span className="shrink-0 rounded-xl bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white/55">
-                ⏳ Lopás nyitva ({decidedCount}/{eligibleChallengers.length})
-              </span>
-            ) : (
-              <button
-                key="host-top-reveal-early"
-                type="button"
-                onClick={() => {
-                  if (!confirmHostSkip) {
-                    impactLight();
-                    setConfirmHostSkip(true);
-                    return;
-                  }
-                  impactMedium();
-                  setConfirmHostSkip(false);
-                  onAction({
-                    type: 'REVEAL_NOW',
-                    clientId: myClientId,
-                    expectedRound: publicState.roundNumber,
-                  });
-                }}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold active:scale-95 ${
-                  confirmHostSkip
-                    ? 'bg-amber-400 text-black'
-                    : 'border border-amber-400/40 bg-amber-500/15 text-amber-100'
-                }`}
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                {confirmHostSkip ? 'Biztosan felfeded?' : 'Felfedés előre'}
-              </button>
-            ))}
-          {publicState.turnPhase === 'reveal' && (
-            <button
-              key="host-top-next"
-              type="button"
-              onClick={() => {
-                impactMedium();
-                onAction({
-                  type: 'NEXT_TURN',
-                  clientId: myClientId,
-                  expectedRound: publicState.roundNumber,
-                });
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-              Tovább
-            </button>
-          )}
-        </div>
-      )}
+      {isHost &&
+        (!isMyTurn ||
+          publicState.canReturnToLastReveal ||
+          publicState.turnPhase === 'listening' ||
+          (publicState.turnPhase === 'reveal' && publicState.canReplayTurn)) && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-white/15 bg-[#1A1230]/90 px-3 py-2 text-xs shadow-sm">
+            <span className="truncate font-bold text-white/75">
+              🛡️ Házigazda • {activePlayer.emoji} {activePlayer.name} köre
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(publicState.turnPhase === 'ready' ||
+                publicState.turnPhase === 'listening') &&
+                publicState.canReturnToLastReveal && (
+                  <button
+                    key="host-top-back-reveal"
+                    type="button"
+                    onClick={() => {
+                      impactMedium();
+                      onAction({
+                        type: 'HOST_RETURN_TO_LAST_REVEAL',
+                        clientId: myClientId,
+                      });
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#FFB800]/45 bg-[#FFB800]/15 px-2.5 py-1.5 text-[11px] font-extrabold text-[#FFB800] active:scale-95"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Előző felfedés
+                  </button>
+                )}
+
+              {publicState.turnPhase === 'ready' && !isMyTurn && (
+                <button
+                  key="host-top-start"
+                  type="button"
+                  onClick={() => {
+                    impactMedium();
+                    onAction({
+                      type: 'START_TURN',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Indítás
+                </button>
+              )}
+
+              {publicState.turnPhase === 'listening' && (
+                <button
+                  key="host-top-free-skip"
+                  type="button"
+                  onClick={() => {
+                    impactMedium();
+                    setPendingSlotIndex(null);
+                    setGuessArtist('');
+                    setGuessTitle('');
+                    setGuessSaved(false);
+                    onAction({
+                      type: 'HOST_FREE_SKIP_TRACK',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-2.5 py-1.5 text-[11px] font-extrabold text-cyan-200 active:scale-95"
+                >
+                  <SkipForward className="h-3 w-3" />
+                  Másik dal (ingyen)
+                </button>
+              )}
+
+              {publicState.turnPhase === 'listening' && !isMyTurn && (
+                <button
+                  key="host-top-skip-listening"
+                  type="button"
+                  onClick={() => {
+                    if (!confirmHostSkip) {
+                      impactLight();
+                      setConfirmHostSkip(true);
+                      return;
+                    }
+                    impactMedium();
+                    setConfirmHostSkip(false);
+                    onAction({
+                      type: 'HOST_FORCE_SKIP_TURN',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold active:scale-95 ${
+                    confirmHostSkip
+                      ? 'bg-rose-500 text-white'
+                      : 'border border-white/20 bg-white/10 text-white/85'
+                  }`}
+                >
+                  <SkipForward className="h-3 w-3" />
+                  {confirmHostSkip ? 'Biztosan átugrod?' : 'Kör átugrása'}
+                </button>
+              )}
+
+              {publicState.turnPhase === 'steal' &&
+                !isMyTurn &&
+                (allChallengersDecided ? (
+                  <button
+                    key="host-top-reveal-ready"
+                    type="button"
+                    onClick={() => {
+                      impactMedium();
+                      onAction({
+                        type: 'REVEAL_NOW',
+                        clientId: myClientId,
+                        expectedRound: publicState.roundNumber,
+                      });
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-[11px] font-black text-black active:scale-95"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" />
+                    Felfedés
+                  </button>
+                ) : !stealRevealUnlocked ? (
+                  <span className="shrink-0 rounded-xl bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white/55">
+                    ⏳ Lopás nyitva ({decidedCount}/{eligibleChallengers.length})
+                  </span>
+                ) : (
+                  <button
+                    key="host-top-reveal-early"
+                    type="button"
+                    onClick={() => {
+                      if (!confirmHostSkip) {
+                        impactLight();
+                        setConfirmHostSkip(true);
+                        return;
+                      }
+                      impactMedium();
+                      setConfirmHostSkip(false);
+                      onAction({
+                        type: 'REVEAL_NOW',
+                        clientId: myClientId,
+                        expectedRound: publicState.roundNumber,
+                      });
+                    }}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-extrabold active:scale-95 ${
+                      confirmHostSkip
+                        ? 'bg-amber-400 text-black'
+                        : 'border border-amber-400/40 bg-amber-500/15 text-amber-100'
+                    }`}
+                  >
+                    <SkipForward className="h-3.5 w-3.5" />
+                    {confirmHostSkip ? 'Biztosan felfeded?' : 'Felfedés előre'}
+                  </button>
+                ))}
+
+              {publicState.turnPhase === 'reveal' && publicState.canReplayTurn && (
+                <button
+                  key="host-top-replay"
+                  type="button"
+                  onClick={() => {
+                    if (!confirmHostReplay) {
+                      impactLight();
+                      setConfirmHostReplay(true);
+                      window.setTimeout(() => setConfirmHostReplay(false), 4000);
+                      return;
+                    }
+                    impactMedium();
+                    setConfirmHostReplay(false);
+                    onAction({
+                      type: 'HOST_REPLAY_TURN_NEW_TRACK',
+                      clientId: myClientId,
+                    });
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold active:scale-95 ${
+                    confirmHostReplay
+                      ? 'bg-[#00E5FF] text-[#0E0A1A]'
+                      : 'border border-[#00E5FF]/40 bg-[#00E5FF]/15 text-cyan-200'
+                  }`}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  {confirmHostReplay ? 'Biztos új dal?' : 'Új dal (újrajátszás)'}
+                </button>
+              )}
+
+              {publicState.turnPhase === 'reveal' && !isMyTurn && (
+                <button
+                  key="host-top-next"
+                  type="button"
+                  onClick={() => {
+                    impactMedium();
+                    onAction({
+                      type: 'NEXT_TURN',
+                      clientId: myClientId,
+                      expectedRound: publicState.roundNumber,
+                    });
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-extrabold text-white active:scale-95"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Tovább
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
       {errorToast && (
         <div className="mb-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-center text-xs font-semibold text-amber-100">
@@ -783,7 +880,7 @@ export function MultiplayerGameScreen({
                   </span>
                   {publicState.settings.enableTokens && (
                     <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
-                      🪙 {activePlayer.tokens} zseton
+                      🪙 {formatTokenCount(activePlayer.tokens)} zseton
                     </span>
                   )}
                 </div>
@@ -809,7 +906,9 @@ export function MultiplayerGameScreen({
 
             {isMyTurn ? (
               <div className="space-y-2.5">
-                {publicState.settings.enableTokens && activePlayer.tokens >= 3 && (
+                {allowBuyCard &&
+                  publicState.settings.enableTokens &&
+                  activePlayer.tokens >= 3 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -882,6 +981,7 @@ export function MultiplayerGameScreen({
                 isPlaying={publicState.playback.isPlaying}
                 isLoading={publicState.playback.isLoading}
                 isDemoMode={isDemo}
+                themeId={effectiveTheme}
                 errorMessage={publicState.playback.error}
                 onTogglePlay={() =>
                   onAction({
@@ -1363,10 +1463,10 @@ export function MultiplayerGameScreen({
                                   #{outcome.speedRank}
                                 </span>
                               )}
-                              {outcome?.autoResult.bothMatched &&
-                                outcome.bonusTokenAwarded && (
+                              {outcome?.bonusTokenAwarded &&
+                                (outcome.bonusTokenDelta ?? 1) > 0 && (
                                   <span className="rounded-full bg-[#1DB954]/25 px-1.5 py-0.5 text-[10px] font-black text-[#1DB954]">
-                                    🎯 +1 🪙
+                                    🎯 +{formatTokenCount(outcome.bonusTokenDelta ?? 1)} 🪙
                                   </span>
                                 )}
                               {outcome?.excludedByLimit && (
@@ -1377,24 +1477,54 @@ export function MultiplayerGameScreen({
                             </div>
 
                             {isHost && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  impactLight();
-                                  onAction({
-                                    type: 'TOGGLE_BONUS_TOKEN',
-                                    clientId: myClientId,
-                                    targetPlayerId: p.id,
-                                  });
-                                }}
-                                className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-black transition active:scale-95 ${
-                                  outcome?.bonusTokenAwarded
-                                    ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
-                                    : 'border-white/15 bg-white/10 text-white/80'
-                                }`}
-                              >
-                                {outcome?.bonusTokenAwarded ? '✓ +1 🪙' : '+1 🪙'}
-                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {allowHalfTokens && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      impactLight();
+                                      onAction({
+                                        type: 'TOGGLE_BONUS_TOKEN',
+                                        clientId: myClientId,
+                                        targetPlayerId: p.id,
+                                        bonusDelta: 0.5,
+                                      });
+                                    }}
+                                    className={`rounded-lg border px-1.5 py-1 text-[10px] font-black transition active:scale-95 ${
+                                      outcome?.bonusTokenDelta === 0.5
+                                        ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                        : 'border-white/15 bg-white/10 text-white/80'
+                                    }`}
+                                  >
+                                    {outcome?.bonusTokenDelta === 0.5
+                                      ? '✓ +0,5'
+                                      : '+0,5'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    impactLight();
+                                    onAction({
+                                      type: 'TOGGLE_BONUS_TOKEN',
+                                      clientId: myClientId,
+                                      targetPlayerId: p.id,
+                                      bonusDelta: 1,
+                                    });
+                                  }}
+                                  className={`rounded-lg border px-2 py-1 text-[10px] font-black transition active:scale-95 ${
+                                    (outcome?.bonusTokenDelta ??
+                                      (outcome?.bonusTokenAwarded ? 1 : 0)) >= 1
+                                      ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                      : 'border-white/15 bg-white/10 text-white/80'
+                                  }`}
+                                >
+                                  {(outcome?.bonusTokenDelta ??
+                                    (outcome?.bonusTokenAwarded ? 1 : 0)) >= 1
+                                    ? '✓ +1 🪙'
+                                    : '+1 🪙'}
+                                </button>
+                              </div>
                             )}
                           </div>
 
@@ -1619,6 +1749,18 @@ export function MultiplayerGameScreen({
         currentPlayerId={activePlayer.id}
         targetCards={publicState.settings.targetCards}
         enableTokens={publicState.settings.enableTokens}
+        isHost={isHost}
+        hostClientId={publicState.hostClientId}
+        onKickPlayer={
+          isHost
+            ? (targetPlayerId) =>
+                onAction({
+                  type: 'KICK_PLAYER',
+                  clientId: myClientId,
+                  targetPlayerId,
+                })
+            : undefined
+        }
         onClose={() => setShowScoreboard(false)}
       />
     </div>

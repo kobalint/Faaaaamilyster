@@ -730,6 +730,19 @@ public class SonosLocalPlugin extends Plugin {
         // Prefer Queue path (most reliable on modern Sonos S2 firmware)
         if (coordUuid != null && !coordUuid.isEmpty()) {
             try {
+                // Clear previous queue first so Sonos never replays a stale track #1
+                try {
+                    sendSoap(
+                        coordIp,
+                        AV_TRANSPORT_PATH,
+                        AV_TRANSPORT_SERVICE,
+                        "RemoveAllTracksFromQueue",
+                        "<InstanceID>0</InstanceID>"
+                    );
+                } catch (Exception ignored) {
+                    // Proceed even if queue was already empty or restricted
+                }
+
                 String queueResp = sendSoap(
                     coordIp,
                     AV_TRANSPORT_PATH,

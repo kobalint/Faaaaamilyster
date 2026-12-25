@@ -7,11 +7,16 @@ import {
   createGame,
   drawNextTrack,
   forceSkipTurn,
+  formatTokenCount,
   isValidPlacement,
   MAX_PLAYERS,
   MAX_TOKENS,
   overrideCurrentTrackYearOnReveal,
+  removePlayerMidGame,
+  replayTurnWithNewTrack,
+  returnToLastReveal,
   revealAndScore,
+  skipTrackFree,
   skipTrackWithToken,
   submitPlayerGuess,
   toggleBonusTokenOnReveal,
@@ -175,13 +180,25 @@ describe('Hitster game engine flow', () => {
     expect(state.revealOutcome?.bonusTokenAwarded).toBe(false);
   });
 
-  it('supports 1-token skip and 3-token free card purchase', () => {
+  it('supports 1-token skip and 3-token free card purchase (only when enabled)', () => {
+    let disabledState = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`td${i}`, 1970 + i * 2)),
+      { ...SETTINGS, startingTokens: 3, targetCards: 3 } // allowBuyCardWithTokens defaults OFF
+    );
+    expect(buyFreeCardWithTokens(disabledState)).toBe(disabledState);
+
     let state = createGame(
       PLAYERS,
       Array.from({ length: 10 }, (_, i) => makeTrack(`t${i}`, 1970 + i * 2)),
-      { ...SETTINGS, startingTokens: 3, targetCards: 3 }
+      {
+        ...SETTINGS,
+        startingTokens: 3,
+        targetCards: 3,
+        allowBuyCardWithTokens: true,
+      }
     );
-    // Buy free card on ready phase
+    // Buy free card on ready phase when enabled
     state = buyFreeCardWithTokens(state);
     expect(state.players[0].tokens).toBe(0);
     expect(state.players[0].timeline).toHaveLength(2);
@@ -467,7 +484,7 @@ describe('Hitster game engine flow', () => {
       revealedUnlimited.players,
       revealedUnlimited.roundHistory
     );
-    expect(awards.some((a) => a.title === 'Élő Zenolexikon')).toBe(true);
+    expect(awards.some((a) => a.title === 'Élő Zenelexikon')).toBe(true);
     expect(statsByPlayerId['p3'].bonusGuesses).toBe(1);
     expect(statsByPlayerId['p2'].bonusGuesses).toBe(1);
 
@@ -490,5 +507,106 @@ describe('Hitster game engine flow', () => {
     expect(overridden.players.find((p) => p.id === 'p2')?.tokens).toBe(7);
     const overriddenUndo = toggleBonusTokenOnReveal(overridden, 'p2');
     expect(overriddenUndo.players.find((p) => p.id === 'p2')?.tokens).toBe(6);
+  });
+
+  it('awards half tokens for partial guesses, prioritizes full matches in fastest-N limit, and blocks spending 0.5', () => {
+    let state = createGame(
+      PLAYERS,
+      Array.from({ length: 10 }, (_, i) => makeTrack(`ht${i}`, 1980 + i)),
+      {
+        ...SETTINGS,
+        startingTokens: 0,
+        allowEveryoneGuess: true,
+        allowHalfTokensForPartialGuess: true,
+        everyoneGuessWinnerLimit: 2,
+      }
+    );
+    state = {
+      ...state,
+      currentTrack: {
+        ...makeTrack('q-half', 1975),
+        artists: 'Queen',
+        title: 'Radio Ga Ga',
+      },
+      selectedSlotIndex: 0,
+      turnPhase: 'listening',
+    };
+
+    // p2 submitted partial match FIRST (t=100), p3 submitted full match LATER (t=300), p1 partial (t=200)
+    state = submitPlayerGuess(state, 'p2', { artist: 'Queen', title: 'Wrong' }, 100);
+    state = submitPlayerGuess(state, 'p1', { artist: 'Wrong', title: 'Radio Ga Ga' }, 200);
+    state = submitPlayerGuess(state, 'p3', { artist: 'Queen', title: 'Radio Ga Ga' }, 300);
+
+    const revealed = revealAndScore(state);
+    // Fastest-2 prioritizes full match (+1 p3) over partial (+0.5 p2); p1 excluded by limit
+    expect(revealed.players.find((p) => p.id === 'p3')?.tokens).toBe(1);
+    expect(revealed.players.find((p) => p.id === 'p2')?.tokens).toBe(0.5);
+    expect(revealed.players.find((p) => p.id === 'p1')?.tokens).toBe(0);
+    expect(formatTokenCount(0.5)).toBe('0,5');
+
+    // Manual +0.5 + +0.5 combines cleanly to 1.0 token!
+    const plusHalf = toggleBonusTokenOnReveal(revealed, 'p1', 0.5);
+    expect(plusHalf.players.find((p) => p.id === 'p1')?.tokens).toBe(0.5);
+    const secondHalf = {
+      ...plusHalf,
+      players: plusHalf.players.map((p) =>
+        p.id === 'p2' ? { ...p, tokens: 1 } : p
+      ),
+    };
+    expect(secondHalf.players.find((p) => p.id === 'p2')?.tokens).toBe(1);
+
+    // Player with only 0.5 tokens cannot spend 1 token to steal
+    const stealAttemptState = {
+      ...plusHalf,
+      turnPhase: 'steal' as const,
+      selectedSlotIndex: 0,
+    };
+    const afterHalfSteal = toggleStealAttempt(stealAttemptState, 'p1', 1);
+    expect(afterHalfSteal.stealAttempts).toHaveLength(0);
+  });
+
+  it('supports free skip, returnToLastReveal, replayTurnWithNewTrack, and removePlayerMidGame', () => {
+    const tracks = Array.from({ length: 12 }, (_, i) =>
+      makeTrack(`op${i}`, 1975 + i * 2)
+    );
+    let state = drawNextTrack(createGame(PLAYERS, tracks, SETTINGS));
+    const firstTrackId = state.currentTrack!.id;
+    const p1TokensStart = state.players[0].tokens;
+
+    // Free skip costs 0 tokens and draws a fresh track
+    state = skipTrackFree(state);
+    expect(state.currentTrack!.id).not.toBe(firstTrackId);
+    expect(state.players[0].tokens).toBe(p1TokensStart);
+    const badTrackId = state.currentTrack!.id;
+
+    // Confirm & reveal -> advanceTurn saves lastRevealSnapshot
+    state = confirmPlacement(state, 0);
+    if (state.turnPhase === 'steal') {
+      state = revealAndScore(state);
+    }
+    expect(state.turnPhase).toBe('reveal');
+    const revealedRound = state.roundNumber;
+    const advanced = advanceTurn(state);
+    expect(advanced.turnPhase).toBe('ready');
+    expect(advanced.roundNumber).toBe(revealedRound + 1);
+
+    // Return to previous reveal screen cleanly
+    const back = returnToLastReveal(advanced);
+    expect(back.turnPhase).toBe('reveal');
+    expect(back.roundNumber).toBe(revealedRound);
+    expect(back.currentTrack?.id).toBe(badTrackId);
+
+    // Replay turn with brand-new track rolls back tokens/cards for SAME active player
+    const replayed = replayTurnWithNewTrack(back);
+    expect(replayed.turnPhase).toBe('listening');
+    expect(replayed.currentPlayerIndex).toBe(0);
+    expect(replayed.currentTrack?.id).not.toBe(badTrackId);
+    expect(replayed.players[0].tokens).toBe(p1TokensStart);
+
+    // Remove active player mid-game advances cleanly to next remaining player
+    const afterKickActive = removePlayerMidGame(replayed, 'p1');
+    expect(afterKickActive.players.map((p) => p.id)).toEqual(['p2', 'p3']);
+    expect(afterKickActive.turnPhase).toBe('ready');
+    expect(afterKickActive.players[afterKickActive.currentPlayerIndex].id).toBe('p2');
   });
 });

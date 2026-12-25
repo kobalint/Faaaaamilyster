@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -8,7 +8,12 @@ import {
   Smartphone,
   Timer,
 } from 'lucide-react';
-import type { GameSettings, SpotifyDevice, Track } from '../types/game';
+import type {
+  AppThemeId,
+  GameSettings,
+  SpotifyDevice,
+  Track,
+} from '../types/game';
 import {
   isNativeAndroid,
   pauseSonos,
@@ -41,10 +46,16 @@ import { VinylPlayer } from './VinylPlayer';
 interface DjModeScreenProps {
   tracks: Track[];
   settings: GameSettings;
+  effectiveTheme?: AppThemeId;
   onExit: () => void;
 }
 
-export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
+export function DjModeScreen({
+  tracks,
+  settings,
+  effectiveTheme = 'neon',
+  onExit,
+}: DjModeScreenProps) {
   const [deck, setDeck] = useState<Track[]>(() => shuffleArray(tracks));
   const [cursor, setCursor] = useState(0);
   const [revealed, setRevealed] = useState(false);
@@ -54,6 +65,8 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const loadedTrackUriRef = useRef<string | null>(null);
+  const playbackSeqRef = useRef(0);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
   const [devicePinMode, setDevicePinMode] = useState<DevicePinMode>(
     () => getAppPrefs().devicePinMode
@@ -105,13 +118,19 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
         return;
       }
 
+      const seq = ++playbackSeqRef.current;
+      loadedTrackUriRef.current = null;
       const targetSonos =
         sonosOverride !== undefined ? sonosOverride : activeSonosSpeaker;
       setIsLoading(true);
       try {
         await playTrack(track.uri, activeDeviceId, offsetMs, targetSonos);
+        if (seq !== playbackSeqRef.current) return;
+        loadedTrackUriRef.current = track.uri;
         setIsPlaying(true);
       } catch (err) {
+        if (seq !== playbackSeqRef.current) return;
+        loadedTrackUriRef.current = null;
         setIsPlaying(false);
         setAudioError(
           err instanceof Error
@@ -119,7 +138,9 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
             : 'Nem sikerült elindítani a dalt a Spotify-on.'
         );
       } finally {
-        setIsLoading(false);
+        if (seq === playbackSeqRef.current) {
+          setIsLoading(false);
+        }
       }
     },
     [isDemo, activeDeviceId, activeSonosSpeaker, timerSetting]
@@ -173,9 +194,11 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
       if (isPlaying) {
         await pausePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(false);
-      } else {
+      } else if (loadedTrackUriRef.current === currentTrack.uri) {
         await resumePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(true);
+      } else {
+        await startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
       }
     } catch {
       await startTrack(currentTrack, settings.startAtMiddle ? 30000 : 0);
@@ -309,6 +332,7 @@ export function DjModeScreen({ tracks, settings, onExit }: DjModeScreenProps) {
           isPlaying={isPlaying}
           isLoading={isLoading}
           isDemoMode={isDemo}
+          themeId={effectiveTheme}
           errorMessage={audioError}
           onTogglePlay={handleTogglePlay}
           onRestart={() => currentTrack && startTrack(currentTrack, 0)}

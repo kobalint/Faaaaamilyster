@@ -1,5 +1,18 @@
-import { useState } from 'react';
-import { Check, Cloud, Lock, Music2, Palette, Timer, Users, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  Cloud,
+  Folder,
+  Lock,
+  Music2,
+  Palette,
+  Timer,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from 'lucide-react';
 import type { AppThemeId, StealTimerSeconds, TurnTimerSeconds } from '../types/game';
 import {
   normalizeCloudflareWsUrl,
@@ -9,8 +22,10 @@ import { getConfiguredCloudflareUrl } from '../multiplayer/transport';
 import type { ConnectionMode } from '../services/storage';
 import {
   STEAL_TEXT_PRESETS,
-  THEMES,
+  THEME_CATEGORIES,
   getThemeMeta,
+  getThemesByCategory,
+  type ThemeCategoryId,
 } from '../theme/themes';
 import { ConnectionModePicker } from './ConnectionModePicker';
 
@@ -19,6 +34,7 @@ interface SettingsModalProps {
   localTheme: AppThemeId;
   effectiveTheme: AppThemeId;
   allowGuestCustomTheme: boolean;
+  allowGuestThemeStealText?: boolean;
   stealBannerText: string;
   keepPlayingOnReveal: boolean;
   turnTimerSeconds: TurnTimerSeconds;
@@ -30,8 +46,10 @@ interface SettingsModalProps {
   isGuestInRoom: boolean;
   roomHostThemeId?: AppThemeId;
   roomAllowsGuestTheme?: boolean;
+  roomAllowsGuestThemeStealText?: boolean;
   onSelectTheme: (theme: AppThemeId) => void;
   onToggleAllowGuestTheme: (allow: boolean) => void;
+  onToggleAllowGuestThemeStealText?: (allow: boolean) => void;
   onChangeStealBannerText: (text: string) => void;
   onToggleKeepPlayingOnReveal: (keepPlaying: boolean) => void;
   onChangeTurnTimerSeconds: (sec: TurnTimerSeconds) => void;
@@ -42,13 +60,12 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const THEME_ORDER: AppThemeId[] = ['neon', 'grinch', 'santa'];
-
 export function SettingsModal({
   isOpen,
   localTheme,
   effectiveTheme,
   allowGuestCustomTheme,
+  allowGuestThemeStealText = false,
   stealBannerText,
   keepPlayingOnReveal,
   turnTimerSeconds,
@@ -60,8 +77,10 @@ export function SettingsModal({
   isGuestInRoom,
   roomHostThemeId,
   roomAllowsGuestTheme,
+  roomAllowsGuestThemeStealText,
   onSelectTheme,
   onToggleAllowGuestTheme,
+  onToggleAllowGuestThemeStealText,
   onChangeStealBannerText,
   onToggleKeepPlayingOnReveal,
   onChangeTurnTimerSeconds,
@@ -71,16 +90,27 @@ export function SettingsModal({
   onToggleSfx,
   onClose,
 }: SettingsModalProps) {
+  const [activeCategory, setActiveCategory] = useState<ThemeCategoryId>(
+    () => getThemeMeta(localTheme).category
+  );
   const [healthCheckState, setHealthCheckState] = useState<{
     status: 'idle' | 'checking' | 'ok' | 'error';
     message: string;
   }>({ status: 'idle', message: '' });
 
+  useEffect(() => {
+    if (isOpen) {
+      setActiveCategory(getThemeMeta(localTheme).category);
+    }
+  }, [isOpen, localTheme]);
+
   if (!isOpen) return null;
 
   const hostThemeMeta = roomHostThemeId ? getThemeMeta(roomHostThemeId) : null;
+  const localThemeMeta = getThemeMeta(localTheme);
   const guestLockedByHost = isGuestInRoom && !roomAllowsGuestTheme;
   const effectiveCfDefault = getConfiguredCloudflareUrl();
+  const visibleThemes = getThemesByCategory(activeCategory);
 
   const handleTestCloudflare = async () => {
     const candidate = normalizeCloudflareWsUrl(
@@ -122,7 +152,7 @@ export function SettingsModal({
             <div>
               <h3 className="text-lg font-extrabold text-white">Beállítások</h3>
               <p className="text-xs text-white/55">
-                Téma, lopás felirat és hanghatások
+                Témák, lemez-skinek, lopás felirat és hang
               </p>
             </div>
           </div>
@@ -136,19 +166,21 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* 1. Theme selector */}
-        <section className="mt-5 space-y-2.5">
-          <div className="flex items-center justify-between">
+        {/* 1. Theme selector with category folders */}
+        <section className="mt-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <p className="text-xs font-extrabold uppercase tracking-wider text-white/75">
-              Kinézet / Téma
+              Kinézet & Lemezjátszó-skin
             </p>
             {isGuestInRoom && hostThemeMeta && (
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-white/75">
                 {guestLockedByHost ? (
                   <>
                     <Lock className="h-3 w-3 text-amber-300" />
-                    Házigazda témája: {hostThemeMeta.emoji} {hostThemeMeta.name}
+                    Házigazda: {hostThemeMeta.emoji} {hostThemeMeta.name}
                   </>
+                ) : roomAllowsGuestThemeStealText ? (
+                  <>Saját téma + lopás felirat ✓</>
                 ) : (
                   <>Saját téma engedélyezve ✓</>
                 )}
@@ -162,54 +194,78 @@ export function SettingsModal({
               <strong>
                 {hostThemeMeta?.emoji} {hostThemeMeta?.name}
               </strong>{' '}
-              témát mutatja. Ha bekapcsolja a vendégeknek a saját témát, az alább választott témád aktiválódik!
+              témát mutatja. Ha engedélyezi az egyéni témát, az alább választott témád aktiválódik!
             </p>
           )}
 
-          <div className="space-y-2">
-            {THEME_ORDER.map((id) => {
-              const meta = THEMES[id];
-              const isSelected = localTheme === id;
-              const isCurrentlyShown = effectiveTheme === id;
+          {/* Category / Folder Tabs (Marvel & DC are dedicated folders) */}
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {THEME_CATEGORIES.map((cat) => {
+              const isActive = activeCategory === cat.id;
               return (
                 <button
-                  key={id}
+                  key={cat.id}
                   type="button"
-                  onClick={() => onSelectTheme(id)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition active:scale-[0.99] ${
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-extrabold transition active:scale-95 ${
+                    isActive
+                      ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                      : 'border-white/15 bg-white/5 text-white/70 hover:text-white'
+                  }`}
+                >
+                  {cat.isFolder && <Folder className="h-3 w-3" />}
+                  <span>{cat.emoji}</span>
+                  <span>{cat.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 2-column compact theme grid */}
+          <div className="grid grid-cols-2 gap-2">
+            {visibleThemes.map((meta) => {
+              const isSelected = localTheme === meta.id;
+              const isCurrentlyShown = effectiveTheme === meta.id;
+              return (
+                <button
+                  key={meta.id}
+                  type="button"
+                  onClick={() => onSelectTheme(meta.id)}
+                  className={`flex flex-col justify-between gap-2 rounded-2xl border p-2.5 text-left transition active:scale-[0.98] ${
                     isSelected
-                      ? 'border-[#FFB800] bg-white/10 shadow-lg'
+                      ? 'border-[#FFB800] bg-white/10 shadow-lg ring-1 ring-[#FFB800]/40'
                       : 'border-white/10 bg-[#0E0A1A]/70 hover:bg-white/5'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-start justify-between gap-1.5">
                     <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${meta.swatchGradient} text-2xl shadow-md`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg shadow-md"
+                      style={{ background: meta.vinyl.labelBg }}
                     >
                       {meta.emoji}
                     </div>
-                    <div>
-                      <p className="flex items-center gap-2 text-sm font-black text-white">
-                        {meta.name}
-                        {isCurrentlyShown && isGuestInRoom && !isSelected && (
-                          <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white/80">
-                            Szobában aktív
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-[11px] text-white/60">
-                        {meta.description}
-                      </p>
+                    <div
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                        isSelected
+                          ? 'border-[#FFB800] bg-[#FFB800] text-[#0E0A1A]'
+                          : 'border-white/25'
+                      }`}
+                    >
+                      {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
                     </div>
                   </div>
-                  <div
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
-                      isSelected
-                        ? 'border-[#FFB800] bg-[#FFB800] text-[#0E0A1A]'
-                        : 'border-white/25'
-                    }`}
-                  >
-                    {isSelected && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-black text-white">
+                      {meta.name}
+                    </p>
+                    <p className="truncate text-[10px] font-semibold text-white/55">
+                      {meta.defaultStealText}
+                    </p>
+                    {isCurrentlyShown && isGuestInRoom && !isSelected && (
+                      <span className="mt-1 inline-block rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold text-white/80">
+                        Szobában aktív
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -227,7 +283,7 @@ export function SettingsModal({
                   Vendégek használhatnak saját témát
                 </p>
                 <p className="mt-0.5 text-[11px] text-white/55">
-                  Kikapcsolva minden telefonon a te témád jelenik meg (egységes hangulat).
+                  Kikapcsolva minden telefonon a te témád jelenik meg.
                 </p>
               </div>
               <button
@@ -247,6 +303,39 @@ export function SettingsModal({
               </button>
             </div>
 
+            {allowGuestCustomTheme && onToggleAllowGuestThemeStealText && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold text-white">
+                    Vendégek saját témájuk lopás-szövegét lássák
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-white/55">
+                    Bekapcsolva mindenkinél a saját témájához tartozó lopás felirat ugrik be.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Vendégek saját témájuk lopás-szövegét lássák"
+                  aria-checked={allowGuestThemeStealText}
+                  onClick={() =>
+                    onToggleAllowGuestThemeStealText(!allowGuestThemeStealText)
+                  }
+                  className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition ${
+                    allowGuestThemeStealText ? 'bg-[#00E5FF]' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white transition ${
+                      allowGuestThemeStealText
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             <div className="border-t border-white/10 pt-3">
               <label className="block">
                 <span className="flex items-center gap-1.5 text-xs font-extrabold text-white">
@@ -258,13 +347,31 @@ export function SettingsModal({
                   value={stealBannerText}
                   maxLength={32}
                   onChange={(e) => onChangeStealBannerText(e.target.value)}
-                  placeholder="LOPÁS IDŐ!"
+                  placeholder={localThemeMeta.defaultStealText}
                   className="mt-2 w-full rounded-xl border border-white/15 bg-[#1A1230] px-3.5 py-2.5 text-sm font-black uppercase tracking-wide text-white placeholder:text-white/35 focus:border-[#FFB800] focus:outline-none"
                 />
               </label>
 
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {STEAL_TEXT_PRESETS.map((preset) => (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeStealBannerText(localThemeMeta.defaultStealText)
+                  }
+                  className={`rounded-full border px-2.5 py-1 text-[10px] font-extrabold transition ${
+                    stealBannerText.trim().toUpperCase() ===
+                    localThemeMeta.defaultStealText.toUpperCase()
+                      ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-cyan-200'
+                      : 'border-[#00E5FF]/40 bg-[#00E5FF]/10 text-cyan-200'
+                  }`}
+                >
+                  {localThemeMeta.emoji} {localThemeMeta.defaultStealText}
+                </button>
+                {STEAL_TEXT_PRESETS.filter(
+                  (preset) =>
+                    preset.toUpperCase() !==
+                    localThemeMeta.defaultStealText.toUpperCase()
+                ).map((preset) => (
                   <button
                     key={preset}
                     type="button"

@@ -1,4 +1,5 @@
 import type { Player, RoundHistoryEntry } from '../types/game';
+import { formatTokenCount, normalizeTokenCount } from './engine';
 
 export interface PlayerMatchStats {
   playerId: string;
@@ -85,6 +86,7 @@ export function computeMatchStatsAndAwards(
       }
 
       if (
+        !round.bonusPointsByPlayerId &&
         !Array.isArray(round.bonusWinnerIds) &&
         (round.bonusTokenAwarded || round.artistTitleMatched)
       ) {
@@ -92,7 +94,15 @@ export function computeMatchStatsAndAwards(
       }
     }
 
-    if (Array.isArray(round.bonusWinnerIds)) {
+    if (round.bonusPointsByPlayerId) {
+      for (const [winnerId, pts] of Object.entries(round.bonusPointsByPlayerId)) {
+        if (statsByPlayerId[winnerId] && pts > 0) {
+          statsByPlayerId[winnerId].bonusGuesses = normalizeTokenCount(
+            statsByPlayerId[winnerId].bonusGuesses + pts
+          );
+        }
+      }
+    } else if (Array.isArray(round.bonusWinnerIds)) {
       for (const winnerId of new Set(round.bonusWinnerIds)) {
         if (statsByPlayerId[winnerId]) {
           statsByPlayerId[winnerId].bonusGuesses += 1;
@@ -131,15 +141,15 @@ export function computeMatchStatsAndAwards(
     }
   }
 
-  const topLexicon = pickTopPlayer(statsList, (s) => s.bonusGuesses, 1);
+  const topLexicon = pickTopPlayer(statsList, (s) => s.bonusGuesses, 0.5);
   if (topLexicon) {
     const player = playerMap.get(topLexicon.stat.playerId);
     if (player) {
       awards.push({
         id: 'music-lexicon',
         emoji: '🧠',
-        title: 'Élő Zenolexikon',
-        subtitle: `${topLexicon.score} eltalált előadó + cím`,
+        title: 'Élő Zenelexikon',
+        subtitle: `${formatTokenCount(topLexicon.score)} pontnyi eltalált előadó / cím`,
         player,
         accentColor: '#FFB800',
       });

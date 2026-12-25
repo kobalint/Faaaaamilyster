@@ -1,9 +1,13 @@
 import { AlertCircle, Pause, Play, RotateCcw, RotateCw, Smartphone } from 'lucide-react';
+import type { AppThemeId } from '../types/game';
+import { getThemeMeta } from '../theme/themes';
+import { VinylSkinArt } from './VinylSkinArt';
 
 interface VinylPlayerProps {
   isPlaying: boolean;
   isLoading: boolean;
   isDemoMode: boolean;
+  themeId?: AppThemeId;
   errorMessage: string | null;
   onTogglePlay: () => void;
   onRestart: () => void;
@@ -15,55 +19,77 @@ export function VinylPlayer({
   isPlaying,
   isLoading,
   isDemoMode,
+  themeId = 'neon',
   errorMessage,
   onTogglePlay,
   onRestart,
   onSeekDelta,
   onOpenDevicePicker,
 }: VinylPlayerProps) {
+  const theme = getThemeMeta(themeId);
+  const { vinyl } = theme;
+
   return (
     <div className="flex flex-col items-center gap-4 rounded-3xl border border-white/10 bg-[#1A1230]/90 p-5 shadow-2xl backdrop-blur-md">
-      {/* Spinning Vinyl Disc - 100% spoiler-free */}
+      {/* Spinning Vinyl Disc - 100% spoiler-free, themed center skin */}
       <div className="relative flex items-center justify-center py-1">
         <div
-          className={`relative flex h-40 w-40 items-center justify-center rounded-full border-4 border-[#FF2E93]/70 bg-gradient-to-br from-[#1B1333] via-[#0B0815] to-[#1F1638] shadow-[0_0_36px_rgba(255,46,147,0.28)] ${
+          data-vinyl-theme={theme.id}
+          className={`relative flex h-40 w-40 items-center justify-center rounded-full border-4 ${
             isPlaying ? 'animate-vinyl-spin' : 'animate-vinyl-paused'
           }`}
+          style={{
+            borderColor: vinyl.rimColor,
+            background: vinyl.discBg,
+            boxShadow: `0 0 36px ${vinyl.glowColor}`,
+          }}
         >
           {/* Grooves */}
-          <div className="absolute inset-3 rounded-full border border-white/10" />
-          <div className="absolute inset-6 rounded-full border border-white/5" />
-          <div className="absolute inset-9 rounded-full border border-white/10" />
-          <div className="absolute inset-12 rounded-full border border-white/5" />
+          <div
+            className="absolute inset-3 rounded-full border"
+            style={{ borderColor: vinyl.grooveColor }}
+          />
+          <div
+            className="absolute inset-6 rounded-full border"
+            style={{ borderColor: vinyl.grooveColor }}
+          />
+          <div
+            className="absolute inset-9 rounded-full border"
+            style={{ borderColor: vinyl.grooveColor }}
+          />
 
-          {/* Center mystery label */}
-          <div className="flex h-16 w-16 flex-col items-center justify-center rounded-full bg-gradient-to-br from-[#FF2E93] to-[#FF7A00] shadow-inner">
-            <span className="text-xl font-black tracking-tight text-white">?</span>
+          {/* Themed center skin */}
+          <div className="relative z-10 flex items-center justify-center overflow-hidden rounded-full shadow-inner">
+            <VinylSkinArt themeId={theme.id} />
           </div>
-          <div className="absolute h-3 w-3 rounded-full bg-[#0E0A1A] ring-2 ring-white/80" />
+          <div className="absolute z-20 h-3 w-3 rounded-full bg-[#0E0A1A] ring-2 ring-white/80" />
         </div>
 
         {/* Animated Equalizer badge */}
-        <div className="absolute -bottom-2 flex items-end gap-1 rounded-full border border-white/15 bg-[#0E0A1A]/95 px-3 py-1.5 shadow-lg">
+        <div className="absolute -bottom-2 z-20 flex items-end gap-1 rounded-full border border-white/15 bg-[#0E0A1A]/95 px-3 py-1.5 shadow-lg">
           <span
-            className={`h-3.5 w-1 rounded-full bg-[#FF2E93] origin-bottom ${
+            className={`h-3.5 w-1 origin-bottom rounded-full ${
               isPlaying ? 'animate-eq-1' : 'scale-y-25 opacity-40'
             }`}
+            style={{ backgroundColor: vinyl.eqColors[0] }}
           />
           <span
-            className={`h-4 w-1 rounded-full bg-[#FFB800] origin-bottom ${
+            className={`h-4 w-1 origin-bottom rounded-full ${
               isPlaying ? 'animate-eq-2' : 'scale-y-25 opacity-40'
             }`}
+            style={{ backgroundColor: vinyl.eqColors[1] }}
           />
           <span
-            className={`h-3 w-1 rounded-full bg-[#00E5FF] origin-bottom ${
+            className={`h-3 w-1 origin-bottom rounded-full ${
               isPlaying ? 'animate-eq-3' : 'scale-y-25 opacity-40'
             }`}
+            style={{ backgroundColor: vinyl.eqColors[2] }}
           />
           <span
-            className={`h-4 w-1 rounded-full bg-[#FF2E93] origin-bottom ${
+            className={`h-4 w-1 origin-bottom rounded-full ${
               isPlaying ? 'animate-eq-4' : 'scale-y-25 opacity-40'
             }`}
+            style={{ backgroundColor: vinyl.eqColors[3] }}
           />
           <span className="ml-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/80">
             {isLoading
@@ -105,7 +131,8 @@ export function VinylPlayer({
           type="button"
           onClick={onTogglePlay}
           disabled={isLoading}
-          className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#FF2E93] to-[#FF7A00] text-white shadow-lg glow-pink transition active:scale-95 disabled:opacity-50"
+          className="glow-pink flex h-14 w-14 items-center justify-center rounded-full text-white shadow-lg transition active:scale-95 disabled:opacity-50"
+          style={{ background: vinyl.labelBg }}
           aria-label={isPlaying ? 'Szünet' : 'Lejátszás'}
         >
           {isPlaying ? (

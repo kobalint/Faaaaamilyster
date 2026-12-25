@@ -66,6 +66,7 @@ interface GameSetupScreenProps {
   roomPrefs: {
     theme: AppThemeId;
     allowGuestCustomTheme: boolean;
+    allowGuestThemeStealText?: boolean;
     stealBannerText: string;
     keepPlayingOnReveal: boolean;
     turnTimerSeconds: TurnTimerSeconds;
@@ -119,15 +120,15 @@ export function GameSetupScreen({
   const [refundTokenOnSuccessfulSteal, setRefundTokenOnSuccessfulSteal] =
     useState(false);
   const [allowEveryoneGuess, setAllowEveryoneGuess] = useState(false);
+  const [allowHalfTokensForPartialGuess, setAllowHalfTokensForPartialGuess] =
+    useState(false);
+  const [allowBuyCardWithTokens, setAllowBuyCardWithTokens] = useState(false);
   const [emojiPickerPlayerId, setEmojiPickerPlayerId] = useState<string | null>(
     null
   );
-  const [turnTimerSeconds, setTurnTimerSeconds] = useState<TurnTimerSeconds>(
-    roomPrefs.turnTimerSeconds
-  );
-  const [stealTimerSeconds, setStealTimerSeconds] = useState<StealTimerSeconds>(
-    roomPrefs.stealTimerSeconds
-  );
+  const [turnTimerSeconds, setTurnTimerSeconds] = useState<TurnTimerSeconds>(0);
+  const [stealTimerSeconds, setStealTimerSeconds] =
+    useState<StealTimerSeconds>(0);
   const [startAtMiddle, setStartAtMiddle] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -296,6 +297,8 @@ export function GameSetupScreen({
       refundTokenOnSuccessfulSteal,
       allowEveryoneGuess,
       everyoneGuessWinnerLimit: null,
+      allowHalfTokensForPartialGuess,
+      allowBuyCardWithTokens,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
       playlistNames: playlists
@@ -304,6 +307,7 @@ export function GameSetupScreen({
       isDemoMode: false,
       theme: roomPrefs.theme,
       allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
+      allowGuestThemeStealText: roomPrefs.allowGuestThemeStealText,
       stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
       keepPlayingOnReveal: roomPrefs.keepPlayingOnReveal,
       turnTimerSeconds,
@@ -707,6 +711,64 @@ export function GameSetupScreen({
                       <div
                         className={`h-5 w-5 rounded-full bg-white transition ${
                           allowEveryoneGuess ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        ½ Fél zseton részeredményért
+                      </p>
+                      <p className="text-[11px] text-white/55">
+                        Csak előadó vagy csak cím eltalálásakor +0,5 🪙 (kettőből 1 egész lesz).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Fél zseton részeredményért"
+                      onClick={() =>
+                        setAllowHalfTokensForPartialGuess((v) => !v)
+                      }
+                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                        allowHalfTokensForPartialGuess
+                          ? 'bg-[#FFB800]'
+                          : 'bg-white/20'
+                      }`}
+                    >
+                      <div
+                        className={`h-5 w-5 rounded-full bg-white transition ${
+                          allowHalfTokensForPartialGuess
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        🃏 Kártya vásárlása 3 zsetonért
+                      </p>
+                      <p className="text-[11px] text-white/55">
+                        Alapból kikapcsolva. Bekapcsolva 3 🪙-ért ingyen kártya vehető.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Kártya vásárlása 3 zsetonért"
+                      onClick={() => setAllowBuyCardWithTokens((v) => !v)}
+                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                        allowBuyCardWithTokens ? 'bg-[#00E5FF]' : 'bg-white/20'
+                      }`}
+                    >
+                      <div
+                        className={`h-5 w-5 rounded-full bg-white transition ${
+                          allowBuyCardWithTokens
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
                         }`}
                       />
                     </button>

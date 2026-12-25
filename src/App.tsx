@@ -12,7 +12,13 @@ import type {
   Track,
   TurnTimerSeconds,
 } from './types/game';
-import { getThemeMeta, normalizeThemeId, resolveStealBannerText } from './theme/themes';
+import {
+  applyThemeToDocument,
+  getThemeMeta,
+  isPresetStealText,
+  normalizeThemeId,
+  resolveStealBannerText,
+} from './theme/themes';
 import { createGame } from './game/engine';
 import {
   GuestSessionController,
@@ -124,20 +130,23 @@ export function App() {
   const hostControllerRef = useRef<HostSessionController | null>(null);
   const guestControllerRef = useRef<GuestSessionController | null>(null);
   const mpPlaybackPlayingRef = useRef(false);
+  const mpLoadedTrackUriRef = useRef<string | null>(null);
   const mpSettingsRef = useRef<GameSettings>({
     targetCards: 10,
     enableTokens: true,
     startingTokens: 2,
+    allowBuyCardWithTokens: false,
     startAtMiddle: false,
     playlistIds: [],
     playlistNames: [],
     isDemoMode: false,
     theme: appPrefs.theme,
     allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
+    allowGuestThemeStealText: appPrefs.allowGuestThemeStealText,
     stealBannerText: resolveStealBannerText(appPrefs.stealBannerText),
     keepPlayingOnReveal: appPrefs.keepPlayingOnReveal,
-    turnTimerSeconds: appPrefs.turnTimerSeconds,
-    stealTimerSeconds: appPrefs.stealTimerSeconds,
+    turnTimerSeconds: 0,
+    stealTimerSeconds: 0,
   });
   const preferredDeviceRef = useRef(preferredDeviceId);
   preferredDeviceRef.current = preferredDeviceId;
@@ -405,6 +414,7 @@ export function App() {
   const roomPrefs = {
     theme: appPrefs.theme,
     allowGuestCustomTheme: appPrefs.allowGuestCustomTheme,
+    allowGuestThemeStealText: appPrefs.allowGuestThemeStealText,
     stealBannerText: appPrefs.stealBannerText,
     keepPlayingOnReveal: appPrefs.keepPlayingOnReveal,
     turnTimerSeconds: appPrefs.turnTimerSeconds,
@@ -424,11 +434,7 @@ export function App() {
       : appPrefs.theme;
 
   useEffect(() => {
-    document.documentElement.dataset.theme = effectiveTheme;
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', getThemeMeta(effectiveTheme).themeColorHex);
-    }
+    applyThemeToDocument(effectiveTheme);
   }, [effectiveTheme]);
 
   const updateGameState = (next: GameState) => {
@@ -446,18 +452,28 @@ export function App() {
     patch: Partial<{
       theme: AppThemeId;
       allowGuestCustomTheme: boolean;
+      allowGuestThemeStealText: boolean;
       stealBannerText: string;
       keepPlayingOnReveal: boolean;
       turnTimerSeconds: TurnTimerSeconds;
       stealTimerSeconds: StealTimerSeconds;
     }>
   ) => {
-    const next = updateAppPrefs(patch);
+    const enhancedPatch = { ...patch };
+    // Auto-switch steal banner text to the new theme's default unless the Host set a custom text
+    if (
+      patch.theme !== undefined &&
+      patch.stealBannerText === undefined &&
+      isPresetStealText(appPrefs.stealBannerText)
+    ) {
+      enhancedPatch.stealBannerText = getThemeMeta(patch.theme).defaultStealText;
+    }
+    const next = updateAppPrefs(enhancedPatch);
     setAppPrefs(next);
     const normalizedPatch = {
-      ...patch,
-      ...(patch.stealBannerText !== undefined
-        ? { stealBannerText: resolveStealBannerText(patch.stealBannerText) }
+      ...enhancedPatch,
+      ...(enhancedPatch.stealBannerText !== undefined
+        ? { stealBannerText: resolveStealBannerText(enhancedPatch.stealBannerText) }
         : {}),
     };
     mpSettingsRef.current = { ...mpSettingsRef.current, ...normalizedPatch };
@@ -576,15 +592,18 @@ export function App() {
           playTrack: async (track, offsetMs) => {
             if (mpSettingsRef.current.isDemoMode || track.isDemo) {
               startDemoSynthGroove(track.year);
+              mpLoadedTrackUriRef.current = track.uri;
               mpPlaybackPlayingRef.current = true;
               return;
             }
+            mpLoadedTrackUriRef.current = null;
             await playTrack(
               track.uri,
               getActiveDeviceId(),
               offsetMs,
               getActiveSonosSpeaker()
             );
+            mpLoadedTrackUriRef.current = track.uri;
             mpPlaybackPlayingRef.current = true;
           },
           togglePlay: async (track) => {
@@ -594,6 +613,7 @@ export function App() {
                 mpPlaybackPlayingRef.current = false;
               } else {
                 startDemoSynthGroove(track.year);
+                mpLoadedTrackUriRef.current = track.uri;
                 mpPlaybackPlayingRef.current = true;
               }
               return;
@@ -601,7 +621,7 @@ export function App() {
             if (mpPlaybackPlayingRef.current) {
               await pausePlayback(getActiveDeviceId(), getActiveSonosSpeaker());
               mpPlaybackPlayingRef.current = false;
-            } else {
+            } else if (mpLoadedTrackUriRef.current === track.uri) {
               try {
                 await resumePlayback(
                   getActiveDeviceId(),
@@ -615,21 +635,35 @@ export function App() {
                   getActiveSonosSpeaker()
                 );
               }
+              mpLoadedTrackUriRef.current = track.uri;
+              mpPlaybackPlayingRef.current = true;
+            } else {
+              // Never resume an unrelated/previous Spotify track!
+              await playTrack(
+                track.uri,
+                getActiveDeviceId(),
+                mpSettingsRef.current.startAtMiddle ? 30000 : 0,
+                getActiveSonosSpeaker()
+              );
+              mpLoadedTrackUriRef.current = track.uri;
               mpPlaybackPlayingRef.current = true;
             }
           },
           restartTrack: async (track) => {
             if (mpSettingsRef.current.isDemoMode || track.isDemo) {
               startDemoSynthGroove(track.year);
+              mpLoadedTrackUriRef.current = track.uri;
               mpPlaybackPlayingRef.current = true;
               return;
             }
+            mpLoadedTrackUriRef.current = null;
             await playTrack(
               track.uri,
               getActiveDeviceId(),
               0,
               getActiveSonosSpeaker()
             );
+            mpLoadedTrackUriRef.current = track.uri;
             mpPlaybackPlayingRef.current = true;
           },
           seekDelta: async (deltaMs) => {
@@ -645,6 +679,7 @@ export function App() {
           pausePlayback: async () => {
             stopDemoSynthGroove();
             mpPlaybackPlayingRef.current = false;
+            mpLoadedTrackUriRef.current = null;
             if (!mpSettingsRef.current.isDemoMode) {
               await pausePlayback(
                 getActiveDeviceId(),
@@ -905,6 +940,7 @@ export function App() {
         <DjModeScreen
           tracks={view.tracks}
           settings={view.settings}
+          effectiveTheme={effectiveTheme}
           onExit={() => setView({ name: 'home' })}
         />
       )}
@@ -999,6 +1035,7 @@ export function App() {
                 : mpGuestStatus
           }
           effectiveTheme={effectiveTheme}
+          localTheme={appPrefs.theme}
           errorToast={mpErrorToast}
           reactions={mpReactions}
           onAction={(action) => {
@@ -1055,6 +1092,7 @@ export function App() {
         localTheme={appPrefs.theme}
         effectiveTheme={effectiveTheme}
         allowGuestCustomTheme={appPrefs.allowGuestCustomTheme}
+        allowGuestThemeStealText={appPrefs.allowGuestThemeStealText}
         stealBannerText={appPrefs.stealBannerText}
         keepPlayingOnReveal={appPrefs.keepPlayingOnReveal}
         turnTimerSeconds={appPrefs.turnTimerSeconds}
@@ -1072,9 +1110,15 @@ export function App() {
         roomAllowsGuestTheme={Boolean(
           roomSettingsForTheme?.allowGuestCustomTheme
         )}
+        roomAllowsGuestThemeStealText={Boolean(
+          roomSettingsForTheme?.allowGuestThemeStealText
+        )}
         onSelectTheme={(theme) => handleUpdateRoomPrefs({ theme })}
         onToggleAllowGuestTheme={(allow) =>
           handleUpdateRoomPrefs({ allowGuestCustomTheme: allow })
+        }
+        onToggleAllowGuestThemeStealText={(allow) =>
+          handleUpdateRoomPrefs({ allowGuestThemeStealText: allow })
         }
         onChangeStealBannerText={(text) =>
           handleUpdateRoomPrefs({ stealBannerText: text })

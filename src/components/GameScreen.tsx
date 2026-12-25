@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
   Edit3,
   Home,
+  RefreshCw,
   RotateCcw,
   Settings,
   SkipForward,
@@ -19,9 +20,13 @@ import {
   buyFreeCardWithTokens,
   confirmPlacement,
   drawNextTrack,
+  formatTokenCount,
   MAX_TOKENS,
   overrideCurrentTrackYearOnReveal,
+  replayTurnWithNewTrack,
+  returnToLastReveal,
   revealAndScore,
+  skipTrackFree,
   skipTrackWithToken,
   toggleBonusTokenOnReveal,
   toggleStealAttempt,
@@ -86,6 +91,9 @@ export function GameScreen({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isAudioLoading, setIsAudioLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const loadedTrackUriRef = useRef<string | null>(null);
+  const playbackSeqRef = useRef(0);
+  const [confirmReplay, setConfirmReplay] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
   const [devicePinMode, setDevicePinMode] = useState<DevicePinMode>(
@@ -151,13 +159,19 @@ export function GameScreen({
         return;
       }
 
+      const seq = ++playbackSeqRef.current;
+      loadedTrackUriRef.current = null;
       const targetSonos =
         sonosOverride !== undefined ? sonosOverride : activeSonosSpeaker;
       setIsAudioLoading(true);
       try {
         await playTrack(trackUri, activeDeviceId, startOffsetMs, targetSonos);
+        if (seq !== playbackSeqRef.current) return;
+        loadedTrackUriRef.current = trackUri;
         setIsPlaying(true);
       } catch (err) {
+        if (seq !== playbackSeqRef.current) return;
+        loadedTrackUriRef.current = null;
         setIsPlaying(false);
         const msg =
           err instanceof Error
@@ -172,7 +186,9 @@ export function GameScreen({
             : msg
         );
       } finally {
-        setIsAudioLoading(false);
+        if (seq === playbackSeqRef.current) {
+          setIsAudioLoading(false);
+        }
       }
     },
     [isDemo, activeDeviceId, activeSonosSpeaker, gameState.roundNumber]
@@ -222,9 +238,14 @@ export function GameScreen({
       if (isPlaying) {
         await pausePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(false);
-      } else {
+      } else if (loadedTrackUriRef.current === gameState.currentTrack.uri) {
         await resumePlayback(activeDeviceId, activeSonosSpeaker);
         setIsPlaying(true);
+      } else {
+        await startCurrentTrackPlayback(
+          gameState.currentTrack.uri,
+          gameState.settings.startAtMiddle ? 30000 : 0
+        );
       }
     } catch {
       // Fallback: replay current track from start
@@ -269,6 +290,47 @@ export function GameScreen({
       const startPos = next.settings.startAtMiddle ? 30000 : 0;
       await startCurrentTrackPlayback(next.currentTrack.uri, startPos);
     }
+  };
+
+  const handleFreeSkipTrack = async () => {
+    impactMedium();
+    setGuessArtist('');
+    setGuessTitle('');
+    const next = skipTrackFree(gameState);
+    onChangeState(next);
+    if (next.currentTrack) {
+      const startPos = next.settings.startAtMiddle ? 30000 : 0;
+      await startCurrentTrackPlayback(next.currentTrack.uri, startPos);
+    }
+  };
+
+  const handleReplayTurnNewTrack = async () => {
+    if (!confirmReplay) {
+      impactLight();
+      setConfirmReplay(true);
+      window.setTimeout(() => setConfirmReplay(false), 4000);
+      return;
+    }
+    impactMedium();
+    setConfirmReplay(false);
+    setGuessArtist('');
+    setGuessTitle('');
+    setEditingYear(false);
+    const next = replayTurnWithNewTrack(gameState);
+    onChangeState(next);
+    if (next.currentTrack) {
+      const startPos = next.settings.startAtMiddle ? 30000 : 0;
+      await startCurrentTrackPlayback(next.currentTrack.uri, startPos);
+    }
+  };
+
+  const handleReturnToLastReveal = () => {
+    impactMedium();
+    stopAudio().catch(() => undefined);
+    setEditingYear(false);
+    setConfirmReplay(false);
+    const next = returnToLastReveal(gameState);
+    onChangeState(next);
   };
 
   const handleBuyFreeCard = () => {
@@ -590,7 +652,7 @@ export function GameScreen({
                   </span>
                   {gameState.settings.enableTokens && (
                     <span className="rounded-full bg-[#FFB800]/20 px-3 py-1.5 text-[#FFB800]">
-                      🪙 {activePlayer.tokens} zseton
+                      🪙 {formatTokenCount(activePlayer.tokens)} zseton
                     </span>
                   )}
                 </div>
@@ -609,10 +671,23 @@ export function GameScreen({
             </div>
 
             <div className="space-y-2.5">
-              {gameState.settings.enableTokens && activePlayer.tokens >= 3 && (
+              {gameState.lastRevealSnapshot && (
                 <button
                   type="button"
-                  onClick={handleBuyFreeCard}
+                  onClick={handleReturnToLastReveal}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#FFB800]/40 bg-[#FFB800]/10 py-2.5 text-xs font-extrabold text-[#FFB800] active:scale-[0.98]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Visszalépés az előző felfedéshez (bónusz zsetonhoz)
+                </button>
+              )}
+
+              {gameState.settings.allowBuyCardWithTokens === true &&
+                gameState.settings.enableTokens &&
+                activePlayer.tokens >= 3 && (
+                  <button
+                    type="button"
+                    onClick={handleBuyFreeCard}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#FFB800]/60 bg-[#FFB800]/15 py-3 text-sm font-extrabold text-[#FFB800] active:scale-[0.98]"
                 >
                   <Sparkles className="h-4 w-4" />
@@ -666,6 +741,7 @@ export function GameScreen({
               isPlaying={isPlaying}
               isLoading={isAudioLoading}
               isDemoMode={isDemo}
+              themeId={effectiveTheme}
               errorMessage={audioError}
               onTogglePlay={handleTogglePlay}
               onRestart={handleRestartTrack}
@@ -676,20 +752,30 @@ export function GameScreen({
             />
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <p className="text-xs font-extrabold uppercase tracking-wider text-white/70">
                   Hová illik az idővonaladon?
                 </p>
-                {gameState.settings.enableTokens && activePlayer.tokens >= 1 && (
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={handleSkipTrack}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-cyan-300 active:scale-95"
+                    onClick={handleFreeSkipTrack}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#00E5FF]/35 bg-[#00E5FF]/10 px-2.5 py-1 text-[11px] font-bold text-cyan-200 active:scale-95"
                   >
                     <SkipForward className="h-3 w-3" />
-                    Dal csere (1 🪙)
+                    Másik dal (ingyen)
                   </button>
-                )}
+                  {gameState.settings.enableTokens && activePlayer.tokens >= 1 && (
+                    <button
+                      type="button"
+                      onClick={handleSkipTrack}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-cyan-300 active:scale-95"
+                    >
+                      <SkipForward className="h-3 w-3" />
+                      Csere (1 🪙)
+                    </button>
+                  )}
+                </div>
               </div>
 
               <Timeline
@@ -931,33 +1017,61 @@ export function GameScreen({
                   gameState.settings.allowEveryoneGuess && (
                     <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/90 p-3">
                       <p className="text-[11px] font-extrabold text-[#FFB800]">
-                        ✍️ Mindenki tippelhet — bónusz zseton (+1 🪙, limit nélkül):
+                        ✍️ Mindenki tippelhet — bónusz zseton (limit nélkül):
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {gameState.players.map((p) => {
-                          const awarded =
-                            gameState.revealOutcome?.playerGuessOutcomes?.[p.id]
-                              ?.bonusTokenAwarded ?? false;
+                          const outcome =
+                            gameState.revealOutcome?.playerGuessOutcomes?.[p.id];
+                          const delta =
+                            outcome?.bonusTokenDelta ??
+                            (outcome?.bonusTokenAwarded ? 1 : 0);
                           return (
-                            <button
+                            <div
                               key={p.id}
-                              type="button"
-                              onClick={() => {
-                                impactLight();
-                                onChangeState(
-                                  toggleBonusTokenOnReveal(gameState, p.id)
-                                );
-                              }}
-                              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition active:scale-95 ${
-                                awarded
-                                  ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
-                                  : 'border-white/15 bg-white/5 text-white/80'
-                              }`}
+                              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2 py-1 text-xs font-bold text-white"
                             >
                               <span>{p.emoji}</span>
                               <span>{p.name}</span>
-                              <span>{awarded ? '✓ +1 🪙' : '+1 🪙'}</span>
-                            </button>
+                              {gameState.settings.allowHalfTokensForPartialGuess && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    impactLight();
+                                    onChangeState(
+                                      toggleBonusTokenOnReveal(
+                                        gameState,
+                                        p.id,
+                                        0.5
+                                      )
+                                    );
+                                  }}
+                                  className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-black transition active:scale-95 ${
+                                    delta === 0.5
+                                      ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                      : 'border-white/15 bg-white/10 text-white/80'
+                                  }`}
+                                >
+                                  +0,5
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  impactLight();
+                                  onChangeState(
+                                    toggleBonusTokenOnReveal(gameState, p.id, 1)
+                                  );
+                                }}
+                                className={`rounded-lg border px-1.5 py-0.5 text-[10px] font-black transition active:scale-95 ${
+                                  delta >= 1
+                                    ? 'border-[#FFB800] bg-[#FFB800]/25 text-[#FFB800]'
+                                    : 'border-white/15 bg-white/10 text-white/80'
+                                }`}
+                              >
+                                {delta >= 1 ? '✓ +1 🪙' : '+1 🪙'}
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -986,6 +1100,23 @@ export function GameScreen({
                         : 'Előadó + cím is megvolt! (+1 🪙)'}
                     </button>
                   )}
+
+                {gameState.turnStartSnapshot && (
+                  <button
+                    type="button"
+                    onClick={handleReplayTurnNewTrack}
+                    className={`flex w-full items-center justify-center gap-1.5 rounded-2xl border py-2.5 text-xs font-extrabold transition active:scale-[0.98] ${
+                      confirmReplay
+                        ? 'border-[#00E5FF] bg-[#00E5FF] text-[#0E0A1A]'
+                        : 'border-[#00E5FF]/35 bg-[#00E5FF]/10 text-cyan-200'
+                    }`}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {confirmReplay
+                      ? 'Biztos új dallal újrajátszátok?'
+                      : 'Kör újrajátszása új dallal'}
+                  </button>
+                )}
 
                 {!editingYear ? (
                   <button

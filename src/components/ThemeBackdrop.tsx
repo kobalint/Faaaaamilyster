@@ -7,7 +7,7 @@ interface ThemeBackdropProps {
 
 export function ThemeBackdrop({ themeId }: ThemeBackdropProps) {
   const theme = getThemeMeta(themeId);
-  if (theme.id === 'neon' || theme.ambientParticles.length === 0) {
+  if (theme.id === 'neon') {
     return null;
   }
 
@@ -16,19 +16,14 @@ export function ThemeBackdrop({ themeId }: ThemeBackdropProps) {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
     >
-      {theme.id === 'grinch' && (
-        <>
-          <div className="absolute -left-20 -top-20 h-64 w-64 rounded-full bg-[#76FF03]/15 blur-3xl" />
-          <div className="absolute -bottom-24 -right-20 h-72 w-72 rounded-full bg-[#EF4444]/15 blur-3xl" />
-        </>
-      )}
-
-      {theme.id === 'santa' && (
-        <>
-          <div className="absolute -left-20 -top-20 h-64 w-64 rounded-full bg-[#EF4444]/20 blur-3xl" />
-          <div className="absolute -bottom-24 -right-20 h-72 w-72 rounded-full bg-[#FACC15]/15 blur-3xl" />
-        </>
-      )}
+      <div
+        className="absolute -left-20 -top-20 h-64 w-64 rounded-full blur-3xl"
+        style={{ backgroundColor: theme.palette.glow1 }}
+      />
+      <div
+        className="absolute -bottom-24 -right-20 h-72 w-72 rounded-full blur-3xl"
+        style={{ backgroundColor: theme.palette.glow2 }}
+      />
 
       {theme.ambientParticles.map((p, idx) => (
         <span

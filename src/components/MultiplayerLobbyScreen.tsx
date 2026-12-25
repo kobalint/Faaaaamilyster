@@ -71,6 +71,7 @@ interface HostLobbyProps {
   roomPrefs: {
     theme: AppThemeId;
     allowGuestCustomTheme: boolean;
+    allowGuestThemeStealText?: boolean;
     stealBannerText: string;
     keepPlayingOnReveal: boolean;
     turnTimerSeconds: TurnTimerSeconds;
@@ -88,6 +89,7 @@ interface HostLobbyProps {
     patch: Partial<{
       theme: AppThemeId;
       allowGuestCustomTheme: boolean;
+      allowGuestThemeStealText: boolean;
       stealBannerText: string;
       keepPlayingOnReveal: boolean;
       turnTimerSeconds: TurnTimerSeconds;
@@ -183,6 +185,9 @@ function HostLobbyView({
   const [everyoneGuessWinnerLimit, setEveryoneGuessWinnerLimit] = useState<
     number | null
   >(null);
+  const [allowHalfTokensForPartialGuess, setAllowHalfTokensForPartialGuess] =
+    useState(false);
+  const [allowBuyCardWithTokens, setAllowBuyCardWithTokens] = useState(false);
   const [assignRandomNames, setAssignRandomNames] = useState(false);
   const [showHostEmojiPicker, setShowHostEmojiPicker] = useState(false);
   const [startAtMiddle, setStartAtMiddle] = useState(false);
@@ -284,6 +289,9 @@ function HostLobbyView({
       allowEveryoneGuess: enableTokens && allowEveryoneGuess,
       everyoneGuessWinnerLimit:
         enableTokens && allowEveryoneGuess ? everyoneGuessWinnerLimit : null,
+      allowHalfTokensForPartialGuess:
+        enableTokens && allowHalfTokensForPartialGuess,
+      allowBuyCardWithTokens: enableTokens && allowBuyCardWithTokens,
       assignRandomNames,
       startAtMiddle,
       playlistIds: selectedPlaylistIds,
@@ -293,6 +301,7 @@ function HostLobbyView({
       isDemoMode: false,
       theme: roomPrefs.theme,
       allowGuestCustomTheme: roomPrefs.allowGuestCustomTheme,
+      allowGuestThemeStealText: roomPrefs.allowGuestThemeStealText,
       stealBannerText: resolveStealBannerText(roomPrefs.stealBannerText),
       keepPlayingOnReveal: roomPrefs.keepPlayingOnReveal,
       turnTimerSeconds: roomPrefs.turnTimerSeconds,
@@ -307,12 +316,15 @@ function HostLobbyView({
     refundTokenOnSuccessfulSteal,
     allowEveryoneGuess,
     everyoneGuessWinnerLimit,
+    allowHalfTokensForPartialGuess,
+    allowBuyCardWithTokens,
     assignRandomNames,
     startAtMiddle,
     selectedPlaylistIds,
     loadedTracks,
     roomPrefs.theme,
     roomPrefs.allowGuestCustomTheme,
+    roomPrefs.allowGuestThemeStealText,
     roomPrefs.stealBannerText,
     roomPrefs.keepPlayingOnReveal,
     roomPrefs.turnTimerSeconds,
@@ -848,6 +860,62 @@ function HostLobbyView({
                   <div
                     className={`h-5 w-5 rounded-full bg-white transition ${
                       refundTokenOnSuccessfulSteal
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <div>
+                  <p className="text-[11px] font-bold text-white">
+                    ½ Fél zseton részeredményért
+                  </p>
+                  <p className="text-[10px] text-white/55">
+                    Csak előadó vagy csak cím: +0,5 🪙 (kettőből 1 egész lesz).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Fél zseton részeredményért"
+                  onClick={() => setAllowHalfTokensForPartialGuess((v) => !v)}
+                  className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition ${
+                    allowHalfTokensForPartialGuess
+                      ? 'bg-[#FFB800]'
+                      : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white transition ${
+                      allowHalfTokensForPartialGuess
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <div>
+                  <p className="text-[11px] font-bold text-white">
+                    🃏 Kártya vásárlása 3 zsetonért
+                  </p>
+                  <p className="text-[10px] text-white/55">
+                    Alapból kikapcsolva. Bekapcsolva 3 🪙-ért kártya vehető.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Kártya vásárlása 3 zsetonért"
+                  onClick={() => setAllowBuyCardWithTokens((v) => !v)}
+                  className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition ${
+                    allowBuyCardWithTokens ? 'bg-[#00E5FF]' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white transition ${
+                      allowBuyCardWithTokens
                         ? 'translate-x-5'
                         : 'translate-x-0'
                     }`}
@@ -1414,7 +1482,22 @@ function GuestLobbyView({
                     {lobby.settings.everyoneGuessWinnerLimit
                       ? `Első ${lobby.settings.everyoneGuessWinnerLimit} leggyorsabb kap +1 🪙-t`
                       : 'Limit nélküli (+1 🪙 mindenkinek, aki eltalálja)'}
+                    {lobby.settings.allowHalfTokensForPartialGuess
+                      ? ' • fél zseton (+0,5 🪙) BE'
+                      : ''}
                     {' '}• nincs 5 zseton korlát
+                  </p>
+                )}
+                {!lobby.settings.allowEveryoneGuess &&
+                  lobby.settings.allowHalfTokensForPartialGuess && (
+                    <p>
+                      ½ <strong>Fél zseton:</strong> csak előadó vagy csak cím = +0,5 🪙
+                    </p>
+                  )}
+                {lobby.settings.enableTokens && (
+                  <p>
+                    🃏 <strong>Kártyavásárlás (3 🪙):</strong>{' '}
+                    {lobby.settings.allowBuyCardWithTokens ? 'BE' : 'KI'}
                   </p>
                 )}
                 {((lobby.settings.turnTimerSeconds ?? 0) > 0 ||

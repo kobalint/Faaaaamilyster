@@ -288,168 +288,71 @@ body {
   animation: theme-float linear infinite;
 }
 
-/* === App Themes: Grinch & Santa (Télapó) === */
-:root[data-theme="grinch"] {
-  --bg-deep: #071f12;
-  --bg-card: #0f3620;
-  --accent-pink: #76ff03;
-  --accent-gold: #ef4444;
-  --accent-cyan: #22c55e;
-}
-
-:root[data-theme="grinch"] body {
-  background-color: #071f12;
-  background-image:
-    radial-gradient(circle at 18% 12%, rgba(118, 255, 3, 0.2), transparent 44%),
-    radial-gradient(circle at 85% 88%, rgba(239, 68, 68, 0.18), transparent 42%),
-    linear-gradient(180deg, #061c10 0%, #0b2d1b 52%, #071b11 100%);
+/* === Dynamic CSS-variable App Themes (38 themes across 5 categories) === */
+:root[data-theme]:not([data-theme="neon"]) body {
+  background-color: var(--bg-deep);
+  background-image: var(--theme-bg-gradient);
   background-attachment: fixed;
 }
 
-:root[data-theme="grinch"] [class*="bg-[#0E0A1A]"] {
-  background-color: rgba(6, 26, 15, 0.9) !important;
+:root[data-theme]:not([data-theme="neon"]) [class*="bg-[#0E0A1A]"] {
+  background-color: var(--bg-deep) !important;
 }
 
-:root[data-theme="grinch"] [class*="bg-[#1A1230]"] {
-  background-color: rgba(14, 52, 31, 0.88) !important;
+:root[data-theme]:not([data-theme="neon"]) [class*="bg-[#1A1230]"] {
+  background-color: var(--bg-card) !important;
 }
 
-:root[data-theme="grinch"] [class*="bg-[#18112C]"] {
-  background-color: rgba(11, 44, 26, 0.97) !important;
+:root[data-theme]:not([data-theme="neon"]) [class*="bg-[#18112C]"] {
+  background-color: var(--bg-modal) !important;
 }
 
-:root[data-theme="grinch"] [class*="from-[#0E0A1A]"] {
-  --tw-gradient-from: #071f12 !important;
-  --tw-gradient-via: rgba(7, 31, 18, 0.95) !important;
+:root[data-theme]:not([data-theme="neon"]) [class*="from-[#0E0A1A]"] {
+  --tw-gradient-from: var(--bg-deep) !important;
+  --tw-gradient-via: var(--bg-deep) !important;
 }
 
-:root[data-theme="grinch"] .glow-pink {
-  box-shadow: 0 0 28px rgba(118, 255, 3, 0.35);
+:root[data-theme]:not([data-theme="neon"]) .glow-pink {
+  box-shadow: 0 0 28px color-mix(in srgb, var(--theme-accent-1) 45%, transparent);
 }
 
-:root[data-theme="grinch"] .glow-gold {
-  box-shadow: 0 0 28px rgba(239, 68, 68, 0.4);
+:root[data-theme]:not([data-theme="neon"]) .glow-gold {
+  box-shadow: 0 0 28px color-mix(in srgb, var(--theme-accent-2) 45%, transparent);
 }
 
-@keyframes turn-border-loop-grinch {
+@keyframes turn-border-loop-themed {
   0%,
   100% {
     box-shadow:
-      inset 0 0 0 6px #76ff03,
-      inset 0 0 38px 10px rgba(118, 255, 3, 0.72),
-      0 0 26px rgba(118, 255, 3, 0.5);
+      inset 0 0 0 6px var(--theme-accent-1),
+      inset 0 0 38px 10px color-mix(in srgb, var(--theme-accent-1) 72%, transparent),
+      0 0 26px color-mix(in srgb, var(--theme-accent-1) 50%, transparent);
   }
   50% {
     box-shadow:
-      inset 0 0 0 8px #ef4444,
-      inset 0 0 42px 12px rgba(239, 68, 68, 0.75),
-      0 0 26px rgba(239, 68, 68, 0.55);
+      inset 0 0 0 8px var(--theme-accent-2),
+      inset 0 0 42px 12px color-mix(in srgb, var(--theme-accent-2) 78%, transparent),
+      0 0 28px color-mix(in srgb, var(--theme-accent-2) 55%, transparent);
   }
 }
 
-:root[data-theme="grinch"] .animate-turn-border-loop {
-  animation: turn-border-loop-grinch 1.5s ease-in-out infinite;
-}
-
-:root[data-theme="santa"] {
-  --bg-deep: #240710;
-  --bg-card: #3d101d;
-  --accent-pink: #ef4444;
-  --accent-gold: #facc15;
-  --accent-cyan: #f8fafc;
-}
-
-:root[data-theme="santa"] body {
-  background-color: #240710;
-  background-image:
-    radial-gradient(circle at 20% 10%, rgba(239, 68, 68, 0.28), transparent 46%),
-    radial-gradient(circle at 84% 86%, rgba(250, 204, 21, 0.2), transparent 44%),
-    linear-gradient(180deg, #270711 0%, #15172e 55%, #220812 100%);
-  background-attachment: fixed;
-}
-
-:root[data-theme="santa"] [class*="bg-[#0E0A1A]"] {
-  background-color: rgba(34, 8, 16, 0.9) !important;
-}
-
-:root[data-theme="santa"] [class*="bg-[#1A1230]"] {
-  background-color: rgba(58, 16, 29, 0.86) !important;
-}
-
-:root[data-theme="santa"] [class*="bg-[#18112C]"] {
-  background-color: rgba(48, 13, 24, 0.97) !important;
-}
-
-:root[data-theme="santa"] [class*="from-[#0E0A1A]"] {
-  --tw-gradient-from: #240710 !important;
-  --tw-gradient-via: rgba(36, 7, 16, 0.95) !important;
-}
-
-:root[data-theme="santa"] .glow-pink {
-  box-shadow: 0 0 28px rgba(239, 68, 68, 0.45);
-}
-
-:root[data-theme="santa"] .glow-gold {
-  box-shadow: 0 0 28px rgba(250, 204, 21, 0.45);
-}
-
-@keyframes turn-border-loop-santa {
-  0%,
-  100% {
-    box-shadow:
-      inset 0 0 0 6px #ef4444,
-      inset 0 0 38px 10px rgba(239, 68, 68, 0.78),
-      0 0 26px rgba(239, 68, 68, 0.5);
-  }
-  50% {
-    box-shadow:
-      inset 0 0 0 8px #facc15,
-      inset 0 0 42px 12px rgba(250, 204, 21, 0.8),
-      0 0 28px rgba(250, 204, 21, 0.55);
-  }
-}
-
-:root[data-theme="santa"] .animate-turn-border-loop {
-  animation: turn-border-loop-santa 1.5s ease-in-out infinite;
+:root[data-theme]:not([data-theme="neon"]) .animate-turn-border-loop {
+  animation: turn-border-loop-themed 1.5s ease-in-out infinite;
 }
 
 /* === Theme-aware Card Surfaces (Timeline & RevealCard) === */
 .timeline-card-surface {
-  background: linear-gradient(180deg, #231842 0%, #17102c 100%);
-  border-color: rgba(255, 255, 255, 0.15);
+  background: var(--card-surface, linear-gradient(180deg, #231842 0%, #17102c 100%));
+  border-color: var(--card-border, rgba(255, 255, 255, 0.15));
 }
 
 .reveal-card-surface {
-  background: linear-gradient(180deg, #251a44 0%, #140e26 100%);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: var(--reveal-surface, linear-gradient(180deg, #251a44 0%, #140e26 100%));
+  border-color: var(--reveal-border, rgba(255, 255, 255, 0.16));
 }
 
-:root[data-theme="grinch"] .timeline-card-surface {
-  background: linear-gradient(180deg, #15452a 0%, #0b2918 100%);
-  border-color: rgba(118, 255, 3, 0.28);
-}
-
-:root[data-theme="grinch"] .reveal-card-surface {
-  background: linear-gradient(180deg, #16482b 0%, #0b2617 100%);
-  border-color: rgba(118, 255, 3, 0.35);
-}
-
-:root[data-theme="grinch"] .timeline-scroll::-webkit-scrollbar-thumb {
-  background: rgba(118, 255, 3, 0.45);
-}
-
-:root[data-theme="santa"] .timeline-card-surface {
-  background: linear-gradient(180deg, #4b1526 0%, #2b0b15 100%);
-  border-color: rgba(250, 204, 21, 0.3);
-}
-
-:root[data-theme="santa"] .reveal-card-surface {
-  background: linear-gradient(180deg, #4d1627 0%, #2a0b15 100%);
-  border-color: rgba(250, 204, 21, 0.35);
-}
-
-:root[data-theme="santa"] .timeline-scroll::-webkit-scrollbar-thumb {
-  background: rgba(250, 204, 21, 0.5);
+:root[data-theme]:not([data-theme="neon"]) .timeline-scroll::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb, rgba(255, 46, 147, 0.45));
 }
 
 @keyframes reaction-float-up {

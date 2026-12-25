@@ -65,8 +65,44 @@ describe('computeMatchStatsAndAwards', () => {
 
     const titles = awards.map((a) => a.title);
     expect(titles).toContain('Mestertolvaj');
-    expect(titles).toContain('Élő Zenolexikon');
+    expect(titles).toContain('Élő Zenelexikon');
     expect(titles).toContain('Elsőszámú Áldozat');
     expect(titles).toContain('Hibátlan Széria');
+  });
+
+  it('accumulates half-point partial guesses in Élő Zenelexikon', () => {
+    const history: RoundHistoryEntry[] = [
+      {
+        roundNumber: 1,
+        activePlayerId: 'p1',
+        trackId: 't1',
+        activePlayerCorrect: true,
+        stealerPlayerId: null,
+        attemptedStealerIds: [],
+        bonusTokenAwarded: true,
+        artistTitleMatched: false,
+        bonusPointsByPlayerId: { p2: 0.5 },
+      },
+      {
+        roundNumber: 2,
+        activePlayerId: 'p1',
+        trackId: 't2',
+        activePlayerCorrect: true,
+        stealerPlayerId: null,
+        attemptedStealerIds: [],
+        bonusTokenAwarded: true,
+        artistTitleMatched: false,
+        bonusPointsByPlayerId: { p2: 1 },
+      },
+    ];
+
+    const { statsByPlayerId, awards } = computeMatchStatsAndAwards(
+      PLAYERS,
+      history
+    );
+    expect(statsByPlayerId.p2.bonusGuesses).toBe(1.5);
+    const lexicon = awards.find((a) => a.id === 'music-lexicon');
+    expect(lexicon?.title).toBe('Élő Zenelexikon');
+    expect(lexicon?.subtitle).toContain('1,5');
   });
 });

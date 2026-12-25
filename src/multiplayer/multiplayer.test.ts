@@ -761,4 +761,114 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     await guest2.leave();
     await host.closeRoom();
   });
+
+  it('supports KICK_PLAYER, HOST_FREE_SKIP_TRACK, HOST_RETURN_TO_LAST_REVEAL, and HOST_REPLAY_TURN_NEW_TRACK', async () => {
+    const hub = createInMemoryTransportHub();
+    let hostPublic = null as PublicGameState | null;
+    let kickedReason = null as string | null;
+
+    const host = new HostSessionController({
+      roomCode: 'MODR',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: {
+        ...BASE_SETTINGS,
+        allowHalfTokensForPartialGuess: true,
+        allowBuyCardWithTokens: false,
+      },
+      tracks: DEMO_TRACKS.slice(0, 20),
+      transport: hub.connect('peer-host'),
+      playbackHandlers: makeNoopPlayback(),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        hostPublic = s;
+      },
+    });
+
+    const guest1 = new GuestSessionController({
+      roomCode: 'MODR',
+      clientId: 'guest-1',
+      profile: { name: 'Apa', emoji: '🐻', color: '#00E5FF' },
+      transportFactory: () => hub.connect('peer-g1'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+      onRoomClosed: (reason) => {
+        kickedReason = reason;
+      },
+    });
+
+    const guest2 = new GuestSessionController({
+      roomCode: 'MODR',
+      clientId: 'guest-2',
+      profile: { name: 'Bence', emoji: '🚀', color: '#FFB800' },
+      transportFactory: () => hub.connect('peer-g2'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+    });
+
+    host.startGame();
+    host.dispatchLocalAction({ type: 'START_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+
+    // Free skip costs 0 tokens
+    const tokensBeforeSkip = hostPublic!.players[0].tokens;
+    host.dispatchLocalAction({
+      type: 'HOST_FREE_SKIP_TRACK',
+      clientId: 'host-1',
+      expectedRound: hostPublic!.roundNumber,
+    });
+    await Promise.resolve();
+    expect(hostPublic!.players[0].tokens).toBe(tokensBeforeSkip);
+
+    // Finish round 1 & move to round 2
+    host.dispatchLocalAction({
+      type: 'CONFIRM_PLACEMENT',
+      clientId: 'host-1',
+      slotIndex: 0,
+    });
+    guest1.sendAction({ type: 'PASS_STEAL', clientId: 'guest-1' });
+    guest2.sendAction({ type: 'PASS_STEAL', clientId: 'guest-2' });
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+    host.dispatchLocalAction({ type: 'NEXT_TURN', clientId: 'host-1' });
+    expect(hostPublic?.turnPhase).toBe('ready');
+    expect(hostPublic?.canReturnToLastReveal).toBe(true);
+
+    // Return to previous reveal screen and award +0.5 token
+    host.dispatchLocalAction({
+      type: 'HOST_RETURN_TO_LAST_REVEAL',
+      clientId: 'host-1',
+    });
+    expect(hostPublic?.turnPhase).toBe('reveal');
+    host.dispatchLocalAction({
+      type: 'TOGGLE_BONUS_TOKEN',
+      clientId: 'host-1',
+      targetPlayerId: 'host-1',
+      bonusDelta: 0.5,
+    });
+    expect(hostPublic?.players[0].tokens).toBe(tokensBeforeSkip + 0.5);
+
+    // Replay turn with brand-new track
+    host.dispatchLocalAction({
+      type: 'HOST_REPLAY_TURN_NEW_TRACK',
+      clientId: 'host-1',
+    });
+    await Promise.resolve();
+    expect(hostPublic?.turnPhase).toBe('listening');
+    expect(hostPublic?.players[0].tokens).toBe(tokensBeforeSkip);
+
+    // Kick guest-1 mid-game
+    host.dispatchLocalAction({
+      type: 'KICK_PLAYER',
+      clientId: 'host-1',
+      targetPlayerId: 'guest-1',
+    });
+    expect(hostPublic?.players.map((p) => p.id)).toEqual(['host-1', 'guest-2']);
+    expect(kickedReason).toContain('eltávolított');
+
+    await guest1.leave();
+    await guest2.leave();
+    await host.closeRoom();
+  });
 });

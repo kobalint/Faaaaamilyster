@@ -79,6 +79,7 @@ export interface PlayerGuessOutcome {
   guess: TrackGuess;
   autoResult: AutoGuessResult;
   bonusTokenAwarded: boolean;
+  bonusTokenDelta?: 0 | 0.5 | 1;
   speedRank: number | null;
   excludedByLimit: boolean;
 }
@@ -88,6 +89,7 @@ export interface RevealOutcome {
   stealerPlayerId: string | null;
   insertedTrack: Track;
   bonusTokenAwarded: boolean;
+  bonusTokenDelta?: 0 | 0.5 | 1;
   autoGuessResult?: AutoGuessResult;
   stealTokenRefunded?: boolean;
   playerGuessOutcomes?: Record<string, PlayerGuessOutcome>;
@@ -103,9 +105,49 @@ export interface RoundHistoryEntry {
   bonusTokenAwarded: boolean;
   artistTitleMatched: boolean;
   bonusWinnerIds?: string[];
+  bonusPointsByPlayerId?: Record<string, number>;
 }
 
-export type AppThemeId = 'neon' | 'grinch' | 'santa';
+export type AppThemeId =
+  | 'neon'
+  | 'grinch'
+  | 'santa'
+  | 'halloween'
+  | 'easter'
+  | 'zombie'
+  | 'harry-potter'
+  | 'lotr'
+  | 'hobbit'
+  | 'star-wars'
+  | 'dune'
+  | 'hunger-games'
+  | 'barbie'
+  | 'die-hard'
+  | 'james-bond'
+  | 'tomb-raider'
+  | 'warcraft'
+  | 'dnd'
+  | 'magus'
+  | 'bg3'
+  | 'dos2'
+  | 'gta6'
+  | 'gw2'
+  | 'cyberpunk'
+  | 'witcher3'
+  | 'mcu'
+  | 'mcu-ironman'
+  | 'mcu-spiderman'
+  | 'mcu-thor'
+  | 'mcu-captain'
+  | 'mcu-deadpool'
+  | 'mcu-hulk'
+  | 'dc'
+  | 'dc-batman'
+  | 'dc-superman'
+  | 'dc-wonderwoman'
+  | 'dc-flash'
+  | 'dc-joker'
+  | 'dc-aquaman';
 
 export type TurnTimerSeconds = 0 | 30 | 45 | 60;
 export type StealTimerSeconds = 0 | 15 | 25;
@@ -121,16 +163,37 @@ export interface GameSettings {
   stealBannerText?: string;
   theme?: AppThemeId;
   allowGuestCustomTheme?: boolean;
+  allowGuestThemeStealText?: boolean;
   refundTokenOnSuccessfulSteal?: boolean;
   keepPlayingOnReveal?: boolean;
   turnTimerSeconds?: TurnTimerSeconds;
   stealTimerSeconds?: StealTimerSeconds;
   allowEveryoneGuess?: boolean;
   everyoneGuessWinnerLimit?: number | null;
+  allowHalfTokensForPartialGuess?: boolean;
+  allowBuyCardWithTokens?: boolean;
   assignRandomNames?: boolean;
 }
 
 export type TurnPhase = 'ready' | 'listening' | 'steal' | 'reveal' | 'gameover';
+
+export interface GameStateSnapshot {
+  players: Player[];
+  currentPlayerIndex: number;
+  deck: Track[];
+  discardPile: Track[];
+  currentTrack: Track | null;
+  selectedSlotIndex: number | null;
+  currentGuess: TrackGuess | null;
+  playerGuesses?: Record<string, PlayerGuessEntry>;
+  stealAttempts: StealAttempt[];
+  revealOutcome: RevealOutcome | null;
+  turnPhase: TurnPhase;
+  winnerId: string | null;
+  roundNumber: number;
+  roundHistory?: RoundHistoryEntry[];
+  turnStartSnapshot?: GameStateSnapshot | null;
+}
 
 export interface GameState {
   id: string;
@@ -149,4 +212,6 @@ export interface GameState {
   winnerId: string | null;
   roundNumber: number;
   roundHistory?: RoundHistoryEntry[];
+  turnStartSnapshot?: GameStateSnapshot | null;
+  lastRevealSnapshot?: GameStateSnapshot | null;
 }
