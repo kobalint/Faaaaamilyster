@@ -6,6 +6,8 @@ import {
   Eye,
   Home,
   Minus,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -21,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AppThemeId } from '../types/game';
-import { formatTokenCount, MAX_TOKENS } from '../game/engine';
+import { formatTokenCount, MAX_PLAYERS, MAX_TOKENS } from '../game/engine';
 import type { GuestConnectionStatus } from '../multiplayer/guestController';
 import type {
   ClientAction,
@@ -93,6 +95,8 @@ export function MultiplayerGameScreen({
   const [editingYear, setEditingYear] = useState(false);
   const [yearInput, setYearInput] = useState('');
   const [starterCounts, setStarterCounts] = useState<Record<string, number>>({});
+  const [joinModes, setJoinModes] = useState<Record<string, 'new' | 'replace'>>({});
+  const [replaceTargets, setReplaceTargets] = useState<Record<string, string>>({});
   const [stealRevealUnlocked, setStealRevealUnlocked] = useState(false);
   const [confirmEarlyReveal, setConfirmEarlyReveal] = useState(false);
   const [confirmHostSkip, setConfirmHostSkip] = useState(false);
@@ -106,6 +110,8 @@ export function MultiplayerGameScreen({
   const allowEveryoneGuess = Boolean(
     publicState.settings.allowEveryoneGuess && publicState.settings.enableTokens
   );
+  const isUnlimitedEveryoneGuess =
+    allowEveryoneGuess && !publicState.settings.everyoneGuessWinnerLimit;
   const allowHalfTokens = Boolean(
     publicState.settings.allowHalfTokensForPartialGuess &&
       publicState.settings.enableTokens
@@ -192,6 +198,20 @@ export function MultiplayerGameScreen({
       guess: { artist: guessArtist.trim(), title: guessTitle.trim() },
     });
     setGuessSaved(Boolean(guessArtist.trim() || guessTitle.trim()));
+  };
+
+  const flushPendingGuessIfNeeded = () => {
+    if (!allowEveryoneGuess || !myPlayer) return;
+    if (guessDebounceRef.current !== null) {
+      window.clearTimeout(guessDebounceRef.current);
+      guessDebounceRef.current = null;
+      onAction({
+        type: 'SUBMIT_PLAYER_GUESS',
+        clientId: myClientId,
+        guess: { artist: guessArtist.trim(), title: guessTitle.trim() },
+      });
+      setGuessSaved(Boolean(guessArtist.trim() || guessTitle.trim()));
+    }
   };
 
   // Reset local pending slot on turn/phase change and trigger synced SFX & haptics
@@ -313,6 +333,37 @@ export function MultiplayerGameScreen({
           <p className="mt-1 text-sm text-white/70">
             {winner.timeline.length} kártyával megnyerte a Wi-Fi partit!
           </p>
+          {publicState.revealedTrack && (
+            <div className="mt-3 flex max-w-full items-center gap-2.5 rounded-full border border-[#FFB800]/35 bg-[#1A1230]/90 px-3.5 py-2 text-xs shadow-lg">
+              <span className="truncate font-bold text-white/90">
+                🎵 {publicState.revealedTrack.title} — {publicState.revealedTrack.artists}
+              </span>
+              {isHost && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAction({
+                      type: 'PLAYBACK_CMD',
+                      clientId: myClientId,
+                      command: 'toggle',
+                    })
+                  }
+                  aria-label={
+                    publicState.playback.isPlaying
+                      ? 'Győztes dal szüneteltetése'
+                      : 'Győztes dal lejátszása'
+                  }
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1DB954] text-black active:scale-90"
+                >
+                  {publicState.playback.isPlaying ? (
+                    <Pause className="h-3.5 w-3.5 fill-current" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" />
+                  )}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="my-5 flex-1 space-y-4 overflow-y-auto">
@@ -708,99 +759,241 @@ export function MultiplayerGameScreen({
 
       {isHost && publicState.pendingJoinRequests.length > 0 && (
         <div className="mb-2 space-y-2">
-          {publicState.pendingJoinRequests.map((req) => {
-            const count = Math.max(
-              0,
-              Math.min(
-                maxStarterCards,
-                starterCounts[req.clientId] ?? defaultStarterCount
-              )
-            );
-            return (
-              <div
-                key={req.clientId}
-                className="rounded-2xl border border-[#00E5FF]/55 bg-gradient-to-r from-[#00E5FF]/15 to-[#3B82F6]/15 p-3 shadow-lg"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <UserPlus className="h-4 w-4 shrink-0 text-[#00E5FF]" />
-                    <p className="truncate text-xs font-extrabold text-white">
-                      {req.emoji} {req.name} csatlakozna menetközben
-                    </p>
-                  </div>
-                </div>
+          {(() => {
+            const replaceablePlayers = publicState.players
+              .filter((p) => p.id !== publicState.hostClientId)
+              .sort((a, b) => Number(a.connected) - Number(b.connected));
+            const hasDisconnected = replaceablePlayers.some((p) => !p.connected);
+            const roomAtCap = publicState.players.length >= MAX_PLAYERS;
+            const defaultMode: 'new' | 'replace' =
+              replaceablePlayers.length > 0 && (hasDisconnected || roomAtCap)
+                ? 'replace'
+                : 'new';
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0E0A1A]/80 px-2 py-1">
-                    <span className="text-[11px] font-semibold text-white/70">
-                      Kezdő kártya:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setStarterCounts((prev) => ({
-                          ...prev,
-                          [req.clientId]: Math.max(0, count - 1),
-                        }))
-                      }
-                      className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-white active:scale-90"
-                      aria-label="Kevesebb kezdőkártya"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-5 text-center text-xs font-black text-[#FFB800]">
-                      {count}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setStarterCounts((prev) => ({
-                          ...prev,
-                          [req.clientId]: Math.min(maxStarterCards, count + 1),
-                        }))
-                      }
-                      className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-white active:scale-90"
-                      aria-label="Több kezdőkártya"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
+            return publicState.pendingJoinRequests.map((req) => {
+              const mode =
+                replaceablePlayers.length === 0
+                  ? 'new'
+                  : joinModes[req.clientId] ?? defaultMode;
+              const selectedReplaceId =
+                replaceTargets[req.clientId] &&
+                replaceablePlayers.some(
+                  (p) => p.id === replaceTargets[req.clientId]
+                )
+                  ? replaceTargets[req.clientId]
+                  : replaceablePlayers[0]?.id ?? '';
+              const selectedReplacePlayer = replaceablePlayers.find(
+                (p) => p.id === selectedReplaceId
+              );
+              const count = Math.max(
+                0,
+                Math.min(
+                  maxStarterCards,
+                  starterCounts[req.clientId] ?? defaultStarterCount
+                )
+              );
+
+              return (
+                <div
+                  key={req.clientId}
+                  className="rounded-2xl border border-[#00E5FF]/55 bg-gradient-to-r from-[#00E5FF]/15 to-[#3B82F6]/15 p-3 shadow-lg"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <UserPlus className="h-4 w-4 shrink-0 text-[#00E5FF]" />
+                      <p className="truncate text-xs font-extrabold text-white">
+                        {req.emoji} {req.name} csatlakozna menetközben
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAction({
-                          type: 'REJECT_LATE_JOIN',
-                          clientId: myClientId,
-                          targetClientId: req.clientId,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 active:scale-95"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Elutasít
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAction({
-                          type: 'APPROVE_LATE_JOIN',
-                          clientId: myClientId,
-                          targetClientId: req.clientId,
-                          starterCardCount: count,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-[11px] font-black text-black active:scale-95"
-                    >
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
-                      Elfogad (+{count})
-                    </button>
-                  </div>
+                  {replaceablePlayers.length > 0 && (
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJoinModes((prev) => ({
+                            ...prev,
+                            [req.clientId]: 'replace',
+                          }))
+                        }
+                        className={`rounded-xl border py-1.5 text-[11px] font-extrabold transition ${
+                          mode === 'replace'
+                            ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
+                            : 'border-white/15 bg-white/5 text-white/70'
+                        }`}
+                      >
+                        🔄 Hely átvétele
+                      </button>
+                      <button
+                        type="button"
+                        disabled={roomAtCap}
+                        onClick={() =>
+                          setJoinModes((prev) => ({
+                            ...prev,
+                            [req.clientId]: 'new',
+                          }))
+                        }
+                        className={`rounded-xl border py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+                          mode === 'new'
+                            ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-cyan-200'
+                            : 'border-white/15 bg-white/5 text-white/70'
+                        }`}
+                      >
+                        ➕ Új játékosként
+                      </button>
+                    </div>
+                  )}
+
+                  {mode === 'replace' && replaceablePlayers.length > 0 ? (
+                    <div className="mt-2.5 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {replaceablePlayers.map((p) => {
+                          const isSelected = p.id === selectedReplaceId;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                setReplaceTargets((prev) => ({
+                                  ...prev,
+                                  [req.clientId]: p.id,
+                                }))
+                              }
+                              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-left text-[11px] font-bold transition ${
+                                isSelected
+                                  ? 'border-[#FFB800] bg-[#FFB800]/20 text-white'
+                                  : 'border-white/15 bg-[#0E0A1A]/75 text-white/75'
+                              }`}
+                            >
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  p.connected ? 'bg-[#1DB954]' : 'bg-amber-400'
+                                }`}
+                              />
+                              <span className="truncate">
+                                {p.emoji} {p.name}
+                              </span>
+                              <span className="text-[10px] text-white/55">
+                                {p.connected ? 'aktív' : 'lecsatlakozva'} •{' '}
+                                {p.timeline.length} kártya •{' '}
+                                {formatTokenCount(p.tokens)} 🪙
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAction({
+                              type: 'REJECT_LATE_JOIN',
+                              clientId: myClientId,
+                              targetClientId: req.clientId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 active:scale-95"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Elutasít
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!selectedReplacePlayer}
+                          onClick={() => {
+                            if (!selectedReplacePlayer) return;
+                            onAction({
+                              type: 'APPROVE_LATE_JOIN',
+                              clientId: myClientId,
+                              targetClientId: req.clientId,
+                              starterCardCount: 0,
+                              replacePlayerId: selectedReplacePlayer.id,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl bg-[#FFB800] px-3 py-1.5 text-[11px] font-black text-[#0E0A1A] active:scale-95 disabled:opacity-40"
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                          Átveszi: {selectedReplacePlayer?.name}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0E0A1A]/80 px-2 py-1">
+                        <span className="text-[11px] font-semibold text-white/70">
+                          Kezdő kártya:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStarterCounts((prev) => ({
+                              ...prev,
+                              [req.clientId]: Math.max(0, count - 1),
+                            }))
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-white active:scale-90"
+                          aria-label="Kevesebb kezdőkártya"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="w-5 text-center text-xs font-black text-[#FFB800]">
+                          {count}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStarterCounts((prev) => ({
+                              ...prev,
+                              [req.clientId]: Math.min(maxStarterCards, count + 1),
+                            }))
+                          }
+                          className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/10 text-white active:scale-90"
+                          aria-label="Több kezdőkártya"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAction({
+                              type: 'REJECT_LATE_JOIN',
+                              clientId: myClientId,
+                              targetClientId: req.clientId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-200 active:scale-95"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Elutasít
+                        </button>
+                        <button
+                          type="button"
+                          disabled={roomAtCap}
+                          onClick={() =>
+                            onAction({
+                              type: 'APPROVE_LATE_JOIN',
+                              clientId: myClientId,
+                              targetClientId: req.clientId,
+                              starterCardCount: count,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-[11px] font-black text-black active:scale-95 disabled:opacity-40"
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                          Elfogad (+{count})
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
         </div>
       )}
 
@@ -1096,6 +1289,11 @@ export function MultiplayerGameScreen({
                   disabled={pendingSlotIndex === null}
                   onClick={() => {
                     if (pendingSlotIndex === null) return;
+                    if (guessDebounceRef.current !== null) {
+                      window.clearTimeout(guessDebounceRef.current);
+                      guessDebounceRef.current = null;
+                    }
+                    setGuessSaved(Boolean(guessArtist.trim() || guessTitle.trim()));
                     impactMedium();
                     onAction({
                       type: 'CONFIRM_PLACEMENT',
@@ -1236,7 +1434,9 @@ export function MultiplayerGameScreen({
               }}
             />
 
-            {!isMyTurn && allowEveryoneGuess && myPlayer && (
+            {allowEveryoneGuess &&
+              myPlayer &&
+              (!isMyTurn || isUnlimitedEveryoneGuess) && (
               <div className="space-y-2 rounded-2xl border border-[#FFB800]/35 bg-[#1A1230]/90 p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] font-extrabold text-[#FFB800]">
@@ -1318,6 +1518,7 @@ export function MultiplayerGameScreen({
                   type="button"
                   onClick={() => {
                     impactMedium();
+                    flushPendingGuessIfNeeded();
                     onAction({
                       type: 'REVEAL_NOW',
                       clientId: myClientId,
@@ -1355,6 +1556,7 @@ export function MultiplayerGameScreen({
                   type="button"
                   onClick={() => {
                     impactMedium();
+                    flushPendingGuessIfNeeded();
                     onAction({
                       type: 'REVEAL_NOW',
                       clientId: myClientId,

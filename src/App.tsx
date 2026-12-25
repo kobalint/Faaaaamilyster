@@ -748,6 +748,25 @@ export function App() {
       onLobbyChange: (lobby) => {
         setMpPendingApprovalMsg(null);
         setMpLobby(lobby);
+        const myMember = lobby.members.find((m) => m.clientId === myClientId);
+        if (myMember) {
+          setMpProfile((prev) => {
+            if (
+              prev.name === myMember.name &&
+              prev.emoji === myMember.emoji &&
+              prev.color === myMember.color
+            ) {
+              return prev;
+            }
+            const nextProfile = {
+              name: myMember.name,
+              emoji: myMember.emoji,
+              color: myMember.color,
+            };
+            saveMultiplayerProfile(nextProfile);
+            return nextProfile;
+          });
+        }
       },
       onPublicStateChange: (pub) => {
         setMpPendingApprovalMsg(null);

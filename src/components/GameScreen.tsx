@@ -4,6 +4,8 @@ import {
   Check,
   Edit3,
   Home,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -396,7 +398,6 @@ export function GameScreen({
 
   const handleNextTurn = () => {
     impactLight();
-    stopAudio().catch(() => undefined);
     setEditingYear(false);
     setSelectedChallengerId(null);
     setGuessArtist('');
@@ -405,9 +406,15 @@ export function GameScreen({
     onChangeState(next);
     if (next.turnPhase === 'gameover') {
       playVictoryFanfare();
-    } else if (next.turnPhase === 'ready') {
-      vibrateYourTurn();
-      playYourTurnAlert();
+      if (!isPlaying && next.currentTrack) {
+        handleTogglePlay().catch(() => undefined);
+      }
+    } else {
+      stopAudio().catch(() => undefined);
+      if (next.turnPhase === 'ready') {
+        vibrateYourTurn();
+        playYourTurnAlert();
+      }
     }
   };
 
@@ -489,6 +496,29 @@ export function GameScreen({
           <p className="mt-1 text-sm text-white/70">
             {winner.timeline.length} kártyával megnyerte a Faaaaamilyster partit!
           </p>
+          {gameState.currentTrack && (
+            <div className="mt-3 flex max-w-full items-center gap-2.5 rounded-full border border-[#FFB800]/35 bg-[#1A1230]/90 px-3.5 py-2 text-xs shadow-lg">
+              <span className="truncate font-bold text-white/90">
+                🎵 {gameState.currentTrack.title} — {gameState.currentTrack.artists}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleTogglePlay().catch(() => undefined)}
+                aria-label={
+                  isPlaying
+                    ? 'Győztes dal szüneteltetése'
+                    : 'Győztes dal lejátszása'
+                }
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1DB954] text-black active:scale-90"
+              >
+                {isPlaying ? (
+                  <Pause className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 translate-x-0.5 fill-current" />
+                )}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="my-5 flex-1 space-y-4 overflow-y-auto">
@@ -521,7 +551,10 @@ export function GameScreen({
         <div className="space-y-2.5">
           <button
             type="button"
-            onClick={onPlayAgainSameSetup}
+            onClick={() => {
+              stopAudio().catch(() => undefined);
+              onPlayAgainSameSetup();
+            }}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF2E93] to-[#FF7A00] py-4 text-sm font-black text-white shadow-xl active:scale-[0.98]"
           >
             <RotateCcw className="h-4 w-4" />
@@ -529,7 +562,10 @@ export function GameScreen({
           </button>
           <button
             type="button"
-            onClick={onExitToHome}
+            onClick={() => {
+              stopAudio().catch(() => undefined);
+              onExitToHome();
+            }}
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-3.5 text-sm font-bold text-white/80 active:scale-[0.98]"
           >
             <Home className="h-4 w-4" />

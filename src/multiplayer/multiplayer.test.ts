@@ -871,4 +871,169 @@ describe('Multi-phone Wi-Fi multiplayer controllers', () => {
     await guest2.leave();
     await host.closeRoom();
   });
+
+  it('supports seat takeover, keeps winning track playing on gameover, locks duplicate lobby emojis on rejoin, and lets active player edit guess during steal', async () => {
+    const hub = createInMemoryTransportHub();
+    let hostLobby = null as LobbyState | null;
+    let hostPublic = null as PublicGameState | null;
+    let pauseCalls = 0;
+
+    const host = new HostSessionController({
+      roomCode: 'TAKE',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: {
+        ...BASE_SETTINGS,
+        targetCards: 2,
+        allowEveryoneGuess: true,
+        everyoneGuessWinnerLimit: null,
+      },
+      tracks: DEMO_TRACKS.slice(0, 20),
+      transport: hub.connect('peer-host'),
+      playbackHandlers: {
+        ...makeNoopPlayback(),
+        pausePlayback: async () => {
+          pauseCalls += 1;
+        },
+      },
+      onLobbyChange: (l) => {
+        hostLobby = l;
+      },
+      onPublicStateChange: (s) => {
+        hostPublic = s;
+      },
+    });
+
+    // Guest joins with colliding 🦊 -> gets reassigned, then sends duplicate JOIN_LOBBY with 🦊
+    const guest1 = new GuestSessionController({
+      roomCode: 'TAKE',
+      clientId: 'guest-1',
+      profile: { name: 'Apa', emoji: '🦊', color: '#00E5FF' },
+      transportFactory: () => hub.connect('peer-g1'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: () => undefined,
+      onConnectionChange: () => undefined,
+    });
+    const assignedEmoji = hostLobby?.members.find((m) => m.clientId === 'guest-1')?.emoji;
+    expect(assignedEmoji).toBeTruthy();
+    expect(assignedEmoji).not.toBe('🦊');
+
+    // Duplicate JOIN_LOBBY with stale 🦊 MUST NOT overwrite assigned unique emoji
+    guest1.sendAction({
+      type: 'JOIN_LOBBY',
+      clientId: 'guest-1',
+      name: 'Apa',
+      emoji: '🦊',
+      color: '#00E5FF',
+    });
+    expect(hostLobby?.members.find((m) => m.clientId === 'guest-1')?.emoji).toBe(
+      assignedEmoji
+    );
+
+    // Subsequent updateProfile (name only) also preserves assigned unique emoji because GuestController synced it
+    guest1.updateProfile({ name: 'Apu' });
+    expect(hostLobby?.members.find((m) => m.clientId === 'guest-1')?.emoji).toBe(
+      assignedEmoji
+    );
+
+    host.startGame();
+    const g1StarterCards = hostPublic!.players
+      .find((p) => p.id === 'guest-1')!
+      .timeline.map((t) => t.id);
+
+    // Disconnect guest-1, new device connects as guest-new and takes over guest-1's seat
+    hub.disconnect('peer-g1');
+    expect(hostPublic?.players.find((p) => p.id === 'guest-1')?.connected).toBe(false);
+
+    let takerPublic = null as PublicGameState | null;
+    const taker = new GuestSessionController({
+      roomCode: 'TAKE',
+      clientId: 'guest-new',
+      profile: { name: 'Apu új telefon', emoji: '🐺', color: '#22C55E' },
+      transportFactory: () => hub.connect('peer-gnew'),
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        takerPublic = s;
+      },
+      onConnectionChange: () => undefined,
+    });
+
+    expect(hostPublic?.pendingJoinRequests.map((r) => r.clientId)).toEqual([
+      'guest-new',
+    ]);
+    host.dispatchLocalAction({
+      type: 'APPROVE_LATE_JOIN',
+      clientId: 'host-1',
+      targetClientId: 'guest-new',
+      starterCardCount: 0,
+      replacePlayerId: 'guest-1',
+    });
+
+    expect(hostPublic?.players.map((p) => p.id)).toEqual(['host-1', 'guest-new']);
+    expect(takerPublic?.players.find((p) => p.id === 'guest-new')?.timeline.map((t) => t.id)).toEqual(
+      g1StarterCards
+    );
+    expect(hostPublic?.players.find((p) => p.id === 'guest-new')?.connected).toBe(true);
+
+    // Active player edits guess DURING steal phase in unlimited mode
+    host.dispatchLocalAction({ type: 'START_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+    host.dispatchLocalAction({
+      type: 'CONFIRM_PLACEMENT',
+      clientId: 'host-1',
+      slotIndex: 0,
+      guess: { artist: 'Initial', title: 'Guess' },
+    });
+    expect(hostPublic?.turnPhase).toBe('steal');
+
+    host.dispatchLocalAction({
+      type: 'SUBMIT_PLAYER_GUESS',
+      clientId: 'host-1',
+      guess: { artist: 'Updated Artist', title: 'Updated Title' },
+    });
+    taker.sendAction({ type: 'PASS_STEAL', clientId: 'guest-new' });
+    host.dispatchLocalAction({ type: 'REVEAL_NOW', clientId: 'host-1' });
+    expect(hostPublic?.currentGuess).toEqual({
+      artist: 'Updated Artist',
+      title: 'Updated Title',
+    });
+
+    // Force a gameover via NEXT_TURN and confirm pausePlayback is NOT called!
+    const snapshot = host.exportSnapshot();
+    snapshot.gameState!.players[0].timeline = [
+      ...snapshot.gameState!.players[0].timeline,
+      DEMO_TRACKS[19],
+    ];
+    await host.closeRoom();
+
+    let winPublic = null as PublicGameState | null;
+    const winHost = new HostSessionController({
+      roomCode: 'WIN1',
+      hostClientId: 'host-1',
+      hostProfile: { name: 'Anya', emoji: '🦊', color: '#FF2E93' },
+      settings: snapshot.settings,
+      tracks: snapshot.tracks,
+      transport: hub.connect('peer-host-win'),
+      restoredSnapshot: snapshot,
+      playbackHandlers: {
+        ...makeNoopPlayback(),
+        pausePlayback: async () => {
+          pauseCalls += 1;
+        },
+      },
+      onLobbyChange: () => undefined,
+      onPublicStateChange: (s) => {
+        winPublic = s;
+      },
+    });
+    pauseCalls = 0;
+    winHost.dispatchLocalAction({ type: 'NEXT_TURN', clientId: 'host-1' });
+    await Promise.resolve();
+    expect(winPublic?.turnPhase).toBe('gameover');
+    expect(pauseCalls).toBe(0);
+
+    await guest1.leave();
+    await taker.leave();
+    await winHost.closeRoom();
+  });
 });

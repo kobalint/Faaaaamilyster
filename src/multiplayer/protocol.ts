@@ -193,6 +193,7 @@ export type ClientAction =
       clientId: string;
       targetClientId: string;
       starterCardCount: number;
+      replacePlayerId?: string;
     }
   | {
       type: 'REJECT_LATE_JOIN';

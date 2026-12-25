@@ -12,6 +12,7 @@ import { MultiplayerLobbyScreen } from './MultiplayerLobbyScreen';
 import { RevealCard } from './RevealCard';
 import { ScoreboardModal } from './ScoreboardModal';
 import { SettingsModal } from './SettingsModal';
+import { StartingTokensPicker } from './StartingTokensPicker';
 import { TargetCardsPicker } from './TargetCardsPicker';
 import { Timeline } from './Timeline';
 import { VinylPlayer } from './VinylPlayer';
@@ -668,5 +669,142 @@ describe('Active turn visual alert rendering', () => {
     );
     expect(scoreboardHtml).toContain('2,5');
     expect(scoreboardHtml).toContain('Kidobás');
+  });
+
+  it('renders StartingTokensPicker (0/2/5 + pencil), seat takeover UI, active player steal guess editing only in unlimited mode, and winning track bar', () => {
+    const tokensHtml = renderToStaticMarkup(
+      <StartingTokensPicker value={2} onChange={() => undefined} />
+    );
+    expect(tokensHtml).toContain('0 🪙');
+    expect(tokensHtml).toContain('2 🪙');
+    expect(tokensHtml).toContain('5 🪙');
+    expect(tokensHtml).toContain('Egyedi kezdő zsetonszám');
+
+    const customTokensHtml = renderToStaticMarkup(
+      <StartingTokensPicker value={1} onChange={() => undefined} />
+    );
+    expect(customTokensHtml).toContain('<span>1</span>');
+
+    // Host pending join request defaults to takeover mode when someone is disconnected
+    const takeoverHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          players: [
+            {
+              id: 'p1',
+              name: 'Anya',
+              color: '#FF2E93',
+              emoji: '🦊',
+              timeline: [makeTrack('t1', 1990)],
+              tokens: 2,
+              connected: true,
+            },
+            {
+              id: 'p2',
+              name: 'Apa',
+              color: '#00E5FF',
+              emoji: '🐻',
+              timeline: [makeTrack('t2', 2001), makeTrack('t3', 2005)],
+              tokens: 3,
+              connected: false,
+            },
+          ],
+          pendingJoinRequests: [
+            {
+              clientId: 'new-1',
+              peerId: 'peer-n1',
+              name: 'Bence',
+              emoji: '🐺',
+              color: '#22C55E',
+              requestedAt: 1000,
+            },
+          ],
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+    expect(takeoverHtml).toContain('Hely átvétele');
+    expect(takeoverHtml).toContain('lecsatlakozva');
+    expect(takeoverHtml).toContain('Átveszi: Apa');
+
+    // Active player sees guess editor during steal in unlimited everyone-guess mode
+    const activeUnlimitedStealHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'steal',
+          currentPlayerIndex: 0,
+          selectedSlotIndex: 0,
+          settings: {
+            ...makePublicState().settings,
+            allowEveryoneGuess: true,
+            everyoneGuessWinnerLimit: null,
+          },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+    expect(activeUnlimitedStealHtml).toContain('Tipp módosítása / beküldése:');
+
+    // Active player does NOT see guess editor during steal when fastest-N limit is active
+    const activeLimitedStealHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'steal',
+          currentPlayerIndex: 0,
+          selectedSlotIndex: 0,
+          settings: {
+            ...makePublicState().settings,
+            allowEveryoneGuess: true,
+            everyoneGuessWinnerLimit: 2,
+          },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+    expect(activeLimitedStealHtml).not.toContain('Tipp módosítása / beküldése:');
+
+    // Gameover screen renders winning track bar with Host toggle
+    const gameoverHtml = renderToStaticMarkup(
+      <MultiplayerGameScreen
+        isHost={true}
+        myClientId="p1"
+        publicState={makePublicState({
+          turnPhase: 'gameover',
+          winnerId: 'p1',
+          revealedTrack: {
+            ...makeTrack('win1', 1986),
+            title: 'Livin on a Prayer',
+            artists: 'Bon Jovi',
+          },
+          playback: { isPlaying: true, isLoading: false, error: null },
+        })}
+        connectionStatus="host"
+        errorToast={null}
+        onAction={() => undefined}
+        onMinimizeToHome={() => undefined}
+        onExit={() => undefined}
+      />
+    );
+    expect(gameoverHtml).toContain('Livin on a Prayer');
+    expect(gameoverHtml).toContain('Bon Jovi');
+    expect(gameoverHtml).toContain('Győztes dal szüneteltetése');
   });
 });

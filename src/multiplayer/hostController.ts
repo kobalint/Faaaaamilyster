@@ -7,8 +7,10 @@ import {
   createGame,
   drawNextTrack,
   forceSkipTurn,
+  formatTokenCount,
   overrideCurrentTrackYearOnReveal,
   removePlayerMidGame,
+  replacePlayerMidGame,
   replayTurnWithNewTrack,
   returnToLastReveal,
   revealAndScore,
@@ -421,12 +423,24 @@ export class HostSessionController {
 
   startGame(): void {
     const playingMembers = this.members.filter((m) => m.isPlaying);
-    const playersInput: PlayerSetupInput[] = playingMembers.map((m) => ({
-      id: m.clientId,
-      name: m.name.trim() || 'Játékos',
-      color: m.color,
-      emoji: m.emoji,
-    }));
+    const usedEmojis = new Set<string>();
+    const playersInput: PlayerSetupInput[] = playingMembers.map((m) => {
+      const emoji = pickFirstAvailableEmoji(usedEmojis, m.emoji);
+      usedEmojis.add(emoji);
+      return {
+        id: m.clientId,
+        name: m.name.trim() || 'Játékos',
+        color: m.color,
+        emoji,
+      };
+    });
+    const emojiByClientId = new Map(
+      playersInput.map((p) => [p.id, p.emoji] as const)
+    );
+    this.members = this.members.map((m) => {
+      const nextEmoji = emojiByClientId.get(m.clientId);
+      return nextEmoji ? { ...m, emoji: nextEmoji } : m;
+    });
 
     const created = createGame(playersInput, this.tracks, this.settings);
     this.gameState = created;
@@ -611,13 +625,23 @@ export class HostSessionController {
       case 'JOIN_LOBBY': {
         const existing = this.members.find((m) => m.clientId === action.clientId);
         if (existing) {
+          const usedEmojis = this.getUsedEmojis(action.clientId);
+          const candidateEmoji = action.emoji?.trim();
+          const nextEmoji =
+            candidateEmoji && !usedEmojis.has(candidateEmoji)
+              ? candidateEmoji
+              : pickFirstAvailableEmoji(usedEmojis, existing.emoji);
+          const candidateName = action.name.trim();
+          const nextName = !isInvalidPlayerName(candidateName)
+            ? candidateName
+            : existing.name;
           this.members = this.members.map((m) =>
             m.clientId === action.clientId
               ? {
                   ...m,
                   peerId: fromPeerId ?? m.peerId,
-                  name: action.name.trim() || m.name,
-                  emoji: action.emoji || m.emoji,
+                  name: nextName,
+                  emoji: nextEmoji,
                   color: action.color || m.color,
                   connected: true,
                 }
@@ -627,16 +651,16 @@ export class HostSessionController {
           return;
         }
 
-        const playingCount = this.gameState
-          ? this.gameState.players.length
-          : this.members.filter((m) => m.isPlaying).length;
-        if (playingCount >= MAX_PLAYERS) {
-          this.sendError(
-            action.clientId,
-            fromPeerId,
-            `A szoba megtelt (maximum ${MAX_PLAYERS} játékos).`
-          );
-          return;
+        if (!this.gameState) {
+          const playingCount = this.members.filter((m) => m.isPlaying).length;
+          if (playingCount >= MAX_PLAYERS) {
+            this.sendError(
+              action.clientId,
+              fromPeerId,
+              `A szoba megtelt (maximum ${MAX_PLAYERS} játékos).`
+            );
+            return;
+          }
         }
 
         if (this.gameState) {
@@ -857,9 +881,13 @@ export class HostSessionController {
 
       case 'PLAYBACK_CMD': {
         if (!this.isHostOrActive(action.clientId)) return;
+        const canControlInGameover =
+          this.gameState.turnPhase === 'gameover' &&
+          action.clientId === this.hostClientId;
         if (
           (this.gameState.turnPhase !== 'listening' &&
-            this.gameState.turnPhase !== 'reveal') ||
+            this.gameState.turnPhase !== 'reveal' &&
+            !canControlInGameover) ||
           !this.gameState.currentTrack
         ) {
           return;
@@ -1052,10 +1080,18 @@ export class HostSessionController {
         }
         if (this.gameState.turnPhase !== 'reveal') return;
         this.clearPhaseTimer();
-        this.stopPlaybackQuietly();
         this.stealPassPlayerIds.clear();
+        const next = advanceTurn(this.gameState);
+        this.gameState = next;
+        if (next.turnPhase === 'gameover') {
+          this.syncGameOnly();
+          if (!this.playback.isPlaying && next.currentTrack) {
+            this.executePlaybackCommand('toggle', next.currentTrack);
+          }
+          return;
+        }
+        this.stopPlaybackQuietly();
         this.playback = { isPlaying: false, isLoading: false, error: null };
-        this.gameState = advanceTurn(this.gameState);
         this.syncGameOnly();
         return;
       }
@@ -1070,10 +1106,18 @@ export class HostSessionController {
         }
         if (this.gameState.turnPhase === 'gameover') return;
         this.clearPhaseTimer();
-        this.stopPlaybackQuietly();
         this.stealPassPlayerIds.clear();
+        const next = forceSkipTurn(this.gameState);
+        this.gameState = next;
+        if (next.turnPhase === 'gameover') {
+          this.syncGameOnly();
+          if (!this.playback.isPlaying && next.currentTrack) {
+            this.executePlaybackCommand('toggle', next.currentTrack);
+          }
+          return;
+        }
+        this.stopPlaybackQuietly();
         this.playback = { isPlaying: false, isLoading: false, error: null };
-        this.gameState = forceSkipTurn(this.gameState);
         this.syncGameOnly();
         return;
       }
@@ -1228,6 +1272,77 @@ export class HostSessionController {
         const req = this.pendingJoinRequests.get(action.targetClientId);
         if (!req) return;
 
+        if (action.replacePlayerId) {
+          const targetSeat = this.gameState.players.find(
+            (p) => p.id === action.replacePlayerId
+          );
+          if (!targetSeat || action.replacePlayerId === this.hostClientId) {
+            return;
+          }
+
+          this.pendingJoinRequests.delete(action.targetClientId);
+
+          const oldMember = this.members.find(
+            (m) => m.clientId === action.replacePlayerId
+          );
+          if (oldMember?.peerId && oldMember.peerId !== req.peerId) {
+            this.sendToPeer(oldMember.peerId, {
+              type: 'ROOM_CLOSED',
+              reason: `A Házigazda átadta a helyedet ${req.name} játékosnak.`,
+            });
+            this.peerToClient.delete(oldMember.peerId);
+          }
+
+          const usedEmojis = this.getUsedEmojis(req.clientId);
+          usedEmojis.delete(targetSeat.emoji);
+          const finalEmoji = pickFirstAvailableEmoji(usedEmojis, req.emoji);
+
+          const nextMember: RoomMember = {
+            clientId: req.clientId,
+            peerId: req.peerId,
+            name: req.name,
+            emoji: finalEmoji,
+            color: req.color,
+            isHost: false,
+            isPlaying: true,
+            connected: true,
+          };
+
+          const hadOldMember = this.members.some(
+            (m) => m.clientId === action.replacePlayerId
+          );
+          this.members = hadOldMember
+            ? this.members.map((m) =>
+                m.clientId === action.replacePlayerId ? nextMember : m
+              )
+            : [
+                ...this.members.filter((m) => m.clientId !== req.clientId),
+                nextMember,
+              ];
+
+          if (this.stealPassPlayerIds.has(action.replacePlayerId)) {
+            this.stealPassPlayerIds.delete(action.replacePlayerId);
+            this.stealPassPlayerIds.add(req.clientId);
+          }
+
+          this.gameState = replacePlayerMidGame(
+            this.gameState,
+            action.replacePlayerId,
+            {
+              id: req.clientId,
+              name: req.name,
+              emoji: finalEmoji,
+              color: req.color,
+            }
+          );
+
+          const takeoverMsg = `🔄 ${finalEmoji} ${req.name} átvette ${targetSeat.name} helyét (${targetSeat.timeline.length} kártya, ${formatTokenCount(targetSeat.tokens)} 🪙)!`;
+          this.broadcast({ type: 'ERROR_TOAST', message: takeoverMsg });
+          this.onErrorToast?.(takeoverMsg);
+          this.syncAll();
+          return;
+        }
+
         if (this.gameState.players.length >= MAX_PLAYERS) {
           this.pendingJoinRequests.delete(action.targetClientId);
           if (req.peerId) {
@@ -1242,6 +1357,8 @@ export class HostSessionController {
         }
 
         this.pendingJoinRequests.delete(action.targetClientId);
+        const usedEmojis = this.getUsedEmojis(req.clientId);
+        const finalEmoji = pickFirstAvailableEmoji(usedEmojis, req.emoji);
         if (!this.members.some((m) => m.clientId === req.clientId)) {
           this.members = [
             ...this.members,
@@ -1249,7 +1366,7 @@ export class HostSessionController {
               clientId: req.clientId,
               peerId: req.peerId,
               name: req.name,
-              emoji: req.emoji,
+              emoji: finalEmoji,
               color: req.color,
               isHost: false,
               isPlaying: true,
@@ -1264,7 +1381,7 @@ export class HostSessionController {
             id: req.clientId,
             name: req.name,
             color: req.color,
-            emoji: req.emoji,
+            emoji: finalEmoji,
           },
           action.starterCardCount
         );

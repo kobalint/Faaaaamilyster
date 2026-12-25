@@ -13,6 +13,7 @@ import {
   MAX_TOKENS,
   overrideCurrentTrackYearOnReveal,
   removePlayerMidGame,
+  replacePlayerMidGame,
   replayTurnWithNewTrack,
   returnToLastReveal,
   revealAndScore,
@@ -608,5 +609,75 @@ describe('Hitster game engine flow', () => {
     expect(afterKickActive.players.map((p) => p.id)).toEqual(['p2', 'p3']);
     expect(afterKickActive.turnPhase).toBe('ready');
     expect(afterKickActive.players[afterKickActive.currentPlayerIndex].id).toBe('p2');
+  });
+
+  it('replaces a player seat mid-game preserving exact timeline, tokens, turn order, guesses, steals, and history', () => {
+    const tracks = Array.from({ length: 12 }, (_, i) =>
+      makeTrack(`rep${i}`, 1975 + i * 2)
+    );
+    let state = createGame(PLAYERS, tracks, { ...SETTINGS, startingTokens: 0 });
+    expect(state.players.every((p) => p.tokens === 0)).toBe(true);
+
+    // Custom starting tokens > 5 also supported without clamping to 5
+    const highTokens = createGame(PLAYERS, tracks, {
+      ...SETTINGS,
+      startingTokens: 7,
+    });
+    expect(highTokens.players.every((p) => p.tokens === 7)).toBe(true);
+
+    state = {
+      ...highTokens,
+      players: [
+        { ...highTokens.players[0], timeline: [makeTrack('a1', 1985)], tokens: 3 },
+        { ...highTokens.players[1], timeline: [makeTrack('b1', 1990), makeTrack('b2', 2002)], tokens: 4.5 },
+        { ...highTokens.players[2], timeline: [makeTrack('c1', 2010)], tokens: 1 },
+      ],
+      currentPlayerIndex: 1,
+      currentTrack: makeTrack('cur', 1995),
+      turnPhase: 'steal',
+      selectedSlotIndex: 1,
+      stealAttempts: [{ playerId: 'p3', slotIndex: 0 }],
+      playerGuesses: {
+        p2: { artist: 'ABBA', title: 'SOS', submittedAt: 100 },
+        p3: { artist: 'Queen', title: 'One', submittedAt: 200 },
+      },
+      roundHistory: [
+        {
+          roundNumber: 1,
+          activePlayerId: 'p2',
+          trackId: 'b1',
+          activePlayerCorrect: true,
+          stealerPlayerId: null,
+          attemptedStealerIds: ['p2'],
+          bonusTokenAwarded: true,
+          artistTitleMatched: true,
+          bonusWinnerIds: ['p2'],
+          bonusPointsByPlayerId: { p2: 1 },
+        },
+      ],
+    };
+
+    const replaced = replacePlayerMidGame(state, 'p2', {
+      id: 'new-p2',
+      name: 'Bence 2.0',
+      emoji: '🐺',
+      color: '#22C55E',
+    });
+
+    expect(replaced.players.map((p) => p.id)).toEqual(['p1', 'new-p2', 'p3']);
+    expect(replaced.currentPlayerIndex).toBe(1);
+    expect(replaced.players[1].name).toBe('Bence 2.0');
+    expect(replaced.players[1].emoji).toBe('🐺');
+    expect(replaced.players[1].timeline.map((t) => t.id)).toEqual(['b1', 'b2']);
+    expect(replaced.players[1].tokens).toBe(4.5);
+    expect(replaced.playerGuesses?.['new-p2']).toEqual({
+      artist: 'ABBA',
+      title: 'SOS',
+      submittedAt: 100,
+    });
+    expect(replaced.playerGuesses?.['p2']).toBeUndefined();
+    expect(replaced.roundHistory?.[0].activePlayerId).toBe('new-p2');
+    expect(replaced.roundHistory?.[0].bonusWinnerIds).toEqual(['new-p2']);
+    expect(replaced.roundHistory?.[0].bonusPointsByPlayerId?.['new-p2']).toBe(1);
   });
 });

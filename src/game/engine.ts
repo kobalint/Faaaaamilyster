@@ -122,7 +122,7 @@ export function createGame(
       emoji: p.emoji,
       timeline: [starter],
       tokens: settings.enableTokens
-        ? Math.min(MAX_TOKENS, Math.max(0, settings.startingTokens))
+        ? normalizeTokenCount(Math.max(0, settings.startingTokens))
         : 0,
     };
   });
@@ -335,27 +335,34 @@ export function confirmPlacement(
   const activePlayer = state.players[state.currentPlayerIndex];
   if (slotIndex < 0 || slotIndex > activePlayer.timeline.length) return state;
 
-  const normalizedGuess = normalizeGuess(guess);
+  const normalizedGuess = guess !== undefined ? normalizeGuess(guess) : undefined;
   const nextPlayerGuesses: Record<string, PlayerGuessEntry> = {
     ...(state.playerGuesses ?? {}),
   };
-  if (normalizedGuess) {
-    const prev = nextPlayerGuesses[activePlayer.id];
-    const isUnchanged =
-      prev &&
-      prev.artist === normalizedGuess.artist &&
-      prev.title === normalizedGuess.title;
-    nextPlayerGuesses[activePlayer.id] = {
-      artist: normalizedGuess.artist,
-      title: normalizedGuess.title,
-      submittedAt: isUnchanged ? prev.submittedAt : Date.now(),
-    };
+  let nextCurrentGuess = state.currentGuess;
+  if (normalizedGuess !== undefined) {
+    if (normalizedGuess) {
+      const prev = nextPlayerGuesses[activePlayer.id];
+      const isUnchanged =
+        prev &&
+        prev.artist === normalizedGuess.artist &&
+        prev.title === normalizedGuess.title;
+      nextPlayerGuesses[activePlayer.id] = {
+        artist: normalizedGuess.artist,
+        title: normalizedGuess.title,
+        submittedAt: isUnchanged ? prev.submittedAt : Date.now(),
+      };
+      nextCurrentGuess = normalizedGuess;
+    } else {
+      delete nextPlayerGuesses[activePlayer.id];
+      nextCurrentGuess = null;
+    }
   }
 
   const nextState: GameState = {
     ...state,
     selectedSlotIndex: slotIndex,
-    currentGuess: normalizedGuess ?? state.currentGuess,
+    currentGuess: nextCurrentGuess,
     playerGuesses: nextPlayerGuesses,
     stealAttempts: [],
   };
@@ -1151,6 +1158,175 @@ export function removePlayerMidGame(
   };
 }
 
+function remapRecordKey<T>(
+  record: Record<string, T> | undefined,
+  oldId: string,
+  newId: string
+): Record<string, T> | undefined {
+  if (!record) return record;
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(record)) {
+    out[k === oldId ? newId : k] = v;
+  }
+  return out;
+}
+
+function remapPlayerIdInRevealOutcome(
+  outcome: RevealOutcome | null,
+  oldId: string,
+  newId: string
+): RevealOutcome | null {
+  if (!outcome) return null;
+  return {
+    ...outcome,
+    stealerPlayerId:
+      outcome.stealerPlayerId === oldId ? newId : outcome.stealerPlayerId,
+    ...(outcome.playerGuessOutcomes
+      ? {
+          playerGuessOutcomes: remapRecordKey(
+            outcome.playerGuessOutcomes,
+            oldId,
+            newId
+          ),
+        }
+      : {}),
+  };
+}
+
+function remapPlayerIdInHistory(
+  history: RoundHistoryEntry[] | undefined,
+  oldId: string,
+  newId: string
+): RoundHistoryEntry[] {
+  return (history ?? []).map((entry) => ({
+    ...entry,
+    activePlayerId: entry.activePlayerId === oldId ? newId : entry.activePlayerId,
+    stealerPlayerId:
+      entry.stealerPlayerId === oldId ? newId : entry.stealerPlayerId,
+    attemptedStealerIds: entry.attemptedStealerIds.map((id) =>
+      id === oldId ? newId : id
+    ),
+    ...(entry.bonusWinnerIds
+      ? {
+          bonusWinnerIds: entry.bonusWinnerIds.map((id) =>
+            id === oldId ? newId : id
+          ),
+        }
+      : {}),
+    ...(entry.bonusPointsByPlayerId
+      ? {
+          bonusPointsByPlayerId: remapRecordKey(
+            entry.bonusPointsByPlayerId,
+            oldId,
+            newId
+          ),
+        }
+      : {}),
+  }));
+}
+
+function remapPlayerIdInSnapshot(
+  snap: GameStateSnapshot,
+  oldId: string,
+  newPlayerInput: PlayerSetupInput
+): GameStateSnapshot {
+  const newId = newPlayerInput.id;
+  return {
+    ...snap,
+    players: snap.players.map((p) =>
+      p.id === oldId
+        ? {
+            ...p,
+            id: newId,
+            name: newPlayerInput.name.trim() || p.name,
+            emoji: newPlayerInput.emoji || p.emoji,
+            color: newPlayerInput.color || p.color,
+          }
+        : p
+    ),
+    playerGuesses: remapRecordKey(snap.playerGuesses, oldId, newId),
+    stealAttempts: snap.stealAttempts.map((a) =>
+      a.playerId === oldId ? { ...a, playerId: newId } : a
+    ),
+    revealOutcome: remapPlayerIdInRevealOutcome(snap.revealOutcome, oldId, newId),
+    winnerId: snap.winnerId === oldId ? newId : snap.winnerId,
+    roundHistory: remapPlayerIdInHistory(snap.roundHistory, oldId, newId),
+    ...(snap.turnStartSnapshot !== undefined
+      ? {
+          turnStartSnapshot: snap.turnStartSnapshot
+            ? remapPlayerIdInSnapshot(
+                snap.turnStartSnapshot,
+                oldId,
+                newPlayerInput
+              )
+            : null,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Replaces an existing (e.g. disconnected) player's seat mid-game with a
+ * joining player while preserving their exact timeline, tokens, turn order,
+ * guesses, steals, history, and undo snapshots.
+ */
+export function replacePlayerMidGame(
+  state: GameState,
+  oldPlayerId: string,
+  newPlayerInput: PlayerSetupInput
+): GameState {
+  if (!state.players.some((p) => p.id === oldPlayerId)) {
+    return state;
+  }
+  if (
+    newPlayerInput.id !== oldPlayerId &&
+    state.players.some((p) => p.id === newPlayerInput.id)
+  ) {
+    return state;
+  }
+
+  const newId = newPlayerInput.id;
+  return {
+    ...state,
+    players: state.players.map((p) =>
+      p.id === oldPlayerId
+        ? {
+            ...p,
+            id: newId,
+            name: newPlayerInput.name.trim() || p.name,
+            emoji: newPlayerInput.emoji || p.emoji,
+            color: newPlayerInput.color || p.color,
+          }
+        : p
+    ),
+    playerGuesses: remapRecordKey(state.playerGuesses, oldPlayerId, newId),
+    stealAttempts: state.stealAttempts.map((a) =>
+      a.playerId === oldPlayerId ? { ...a, playerId: newId } : a
+    ),
+    revealOutcome: remapPlayerIdInRevealOutcome(
+      state.revealOutcome,
+      oldPlayerId,
+      newId
+    ),
+    winnerId: state.winnerId === oldPlayerId ? newId : state.winnerId,
+    roundHistory: remapPlayerIdInHistory(state.roundHistory, oldPlayerId, newId),
+    turnStartSnapshot: state.turnStartSnapshot
+      ? remapPlayerIdInSnapshot(
+          state.turnStartSnapshot,
+          oldPlayerId,
+          newPlayerInput
+        )
+      : state.turnStartSnapshot,
+    lastRevealSnapshot: state.lastRevealSnapshot
+      ? remapPlayerIdInSnapshot(
+          state.lastRevealSnapshot,
+          oldPlayerId,
+          newPlayerInput
+        )
+      : state.lastRevealSnapshot,
+  };
+}
+
 /**
  * Adds a late-joining player into an active game with a host-chosen number of
  * starter timeline cards without disturbing the current turn.
@@ -1193,7 +1369,7 @@ export function addPlayerMidGame(
     emoji: playerInput.emoji,
     timeline,
     tokens: state.settings.enableTokens
-      ? Math.min(MAX_TOKENS, Math.max(0, state.settings.startingTokens))
+      ? normalizeTokenCount(Math.max(0, state.settings.startingTokens))
       : 0,
   };
 

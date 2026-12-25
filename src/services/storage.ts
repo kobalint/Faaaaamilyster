@@ -8,7 +8,7 @@ import type {
 } from '../types/game';
 import type { RoomMember } from '../multiplayer/protocol';
 import { DEFAULT_STEAL_BANNER_TEXT, normalizeThemeId } from '../theme/themes';
-import { isInvalidPlayerName } from '../utils/playerIdentity';
+import { isInvalidPlayerName, PLAYER_EMOJIS } from '../utils/playerIdentity';
 import type { LocalSonosSpeaker } from './sonosLocal';
 
 export interface SpotifyTokens {
@@ -334,7 +334,9 @@ export function getSavedMultiplayerProfile(): MultiplayerProfile {
       // Fallback below
     }
   }
-  return { name: '', emoji: '🦊', color: '#FF2E93' };
+  const randomEmoji =
+    PLAYER_EMOJIS[Math.floor(Math.random() * PLAYER_EMOJIS.length)] ?? '🎧';
+  return { name: '', emoji: randomEmoji, color: '#FF2E93' };
 }
 
 export function saveMultiplayerProfile(profile: MultiplayerProfile): void {

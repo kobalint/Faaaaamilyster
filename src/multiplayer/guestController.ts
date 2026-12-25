@@ -162,13 +162,18 @@ export class GuestSessionController {
             break;
           }
           case 'LOBBY_SYNC': {
-            const amInMembers = msg.lobby.members.some(
+            const myMember = msg.lobby.members.find(
               (m) => m.clientId === this.clientId
             );
-            if (!amInMembers) {
+            if (!myMember) {
               // Host greeted us on peerJoin before receiving our JOIN_LOBBY
               sendHandshake(fromPeerId);
             } else {
+              this.profile = {
+                name: myMember.name,
+                emoji: myMember.emoji,
+                color: myMember.color,
+              };
               this.hasJoinedOnce = true;
               this.clearRetryTimer();
               this.onConnectionChange('connected');
@@ -206,6 +211,11 @@ export class GuestSessionController {
                 action: { type: 'REJOIN', clientId: this.clientId },
               });
             }
+            this.profile = {
+              name: myPlayer.name,
+              emoji: myPlayer.emoji,
+              color: myPlayer.color,
+            };
             this.isPendingApproval = false;
             this.hasJoinedOnce = true;
             this.clearRetryTimer();

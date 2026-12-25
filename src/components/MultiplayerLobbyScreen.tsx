@@ -53,6 +53,7 @@ import {
 import type { TransportDiagnostics } from '../multiplayer/transport';
 import { ConnectionModePicker } from './ConnectionModePicker';
 import { EmojiPickerModal } from './EmojiPickerModal';
+import { StartingTokensPicker } from './StartingTokensPicker';
 import { TargetCardsPicker } from './TargetCardsPicker';
 import { YearEditorModal } from './YearEditorModal';
 import {
@@ -828,22 +829,10 @@ function HostLobbyView({
                 <p className="mb-1.5 text-[11px] font-bold text-white/75">
                   Kezdő zsetonszám (🪙)
                 </p>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[2, 3, 4, 5].map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      onClick={() => setStartingTokens(count)}
-                      className={`rounded-xl border py-1 text-xs font-black transition ${
-                        startingTokens === count
-                          ? 'border-[#FFB800] bg-[#FFB800]/20 text-[#FFB800]'
-                          : 'border-white/15 bg-white/5 text-white/70'
-                      }`}
-                    >
-                      {count} 🪙
-                    </button>
-                  ))}
-                </div>
+                <StartingTokensPicker
+                  value={startingTokens}
+                  onChange={setStartingTokens}
+                />
               </div>
 
               <div className="flex items-center justify-between gap-2">
@@ -1527,7 +1516,7 @@ function GuestLobbyView({
                 {pendingApprovalMessage}
               </p>
               <p className="mt-2 text-[11px] text-white/60">
-                A Házigazda most választja ki, hány kezdőkártyával szállsz be. Amint elfogad, automatikusan belépsz a játékba!
+                A Házigazda most eldönti, hogy új játékosként hány kezdőkártyával szállsz be, vagy átveszed-e egy lecsatlakozott játékos helyét. Amint elfogad, automatikusan belépsz a játékba!
               </p>
             </div>
           ) : (
